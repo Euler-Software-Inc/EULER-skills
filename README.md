@@ -69,10 +69,10 @@ available in chat, in Cowork and in Claude Code.
 
 1. In the sidebar, open **Customize**, then **Plugins**
    (on the web: [claude.ai/customize](https://claude.ai/customize)).
-2. Select **Add** → **Add marketplace**, choose to add it from a repository, and enter:
-   `Euler-Software-Inc/EULER-skills`
-3. Open **Discover**, select the plugin for your role, and select **Add** (Cowork may label it **Install**).
-4. Open the plugin's page, go to **Connectors**, and connect **euler**. Sign in with your EULER
+2. Select **Add** → **Add marketplace**. In the **URL** field enter `Euler-Software-Inc/EULER-skills` and select
+   **Sync**. If Claude says your organization already has this marketplace, use that one instead.
+3. Open the plugin for your role and select **Add** (Cowork may label it **Install**).
+4. On the same page, under **Connectors**, connect **EULER**. Sign in with your EULER
    account and approve access. A customer admin signs in with the admin account; a partner signs in
    with the partner account.
 5. Start a new chat and ask in your own words, e.g. *"How's my partner portfolio doing?"* or *"How am I
@@ -86,8 +86,8 @@ organization to follow the steps below.
 
 ### For a whole Claude Team or Enterprise organization (Owners)
 
-Claude does not accept a **public** GitHub repository as an organization marketplace, and this one is
-public. Use one of these instead:
+According to Claude's documentation, an organization marketplace can't be synced from a **public** GitHub
+repository, and this one is public. If syncing it is refused, use one of these:
 
 - **Upload the plugin (simplest).** Download this repository as a ZIP and extract it. Compress **only** the
   `partner-managers` folder (or only `partners`) into its own `.zip`, with your computer's
@@ -96,7 +96,7 @@ public. Use one of these instead:
 - **Sync a private copy.** Copy this repository into a private or internal GitHub repository, then use
   **Organization settings → Plugins & skills → Add → Sync from GitHub**. You keep the copy up to date.
 
-Cowork and Skills must both be enabled for the organization. Each member still connects **euler** with their
+Cowork and Skills must both be enabled for the organization. Each member still connects **EULER** with their
 own EULER login, so everyone sees only their own data.
 
 Reference: [Use plugins in Claude](https://support.claude.com/en/articles/13837440-use-plugins-in-claude) ·
