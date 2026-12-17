@@ -63,8 +63,9 @@ whether the user asked for a **time window**.
 | # | Tool call | Provides |
 |---|-----------|----------|
 | 1 | `list_accounts` | Customer-side `name` (header) + account gate. |
-| 2 | `get_partner_overall_stats` | **One backend-aggregated call**: total / active / pending partner counts, total / won deal counts, total revenue (sum), and the **top 100 partners by revenue**. **Lifetime-to-date** — label the basis "lifetime", never a window. |
-| 3 | `company_invoices(action: 'summary')` | Company-wide invoiced / collected / pending totals (the collections line). Optional — skip silently if empty/forbidden. |
+| 2 | `get_partner_overall_stats` | **One backend-aggregated call**: total / active / pending partner counts, total / won deal counts, total revenue (sum), and the **top 100 partners by revenue** (revenue + number of charges; no deal count per partner). **Lifetime-to-date** — label the basis "lifetime", never a window. |
+| 3 | `company_invoices(action: 'summary', page, limit: 100)` — **every page until `has_more` is false** | Company-wide collections line: add up each status across the pages (one page is only 100 invoices). Optional — skip silently if empty/forbidden. |
+| 4 | `performance(action: 'company', start_date, end_date)` (last 90 days) | The **currency symbol**: the totals above come without one. |
 
 ### Path B — windowed (user asked for dates / "this quarter" / "last 30 days" / "YTD")
 `get_partner_overall_stats` is unfiltered, so a window uses the multi-call path:
@@ -73,21 +74,21 @@ whether the user asked for a **time window**.
 |---|-----------|----------|
 | 1 | `list_accounts` | Header + account gate. |
 | 2 | `performance(action: 'company', start_date, end_date)` | Own-company window aggregate (booking / billings / deals / win rate). |
-| 3 | `performance(action: 'overall', entity_key, start_date, end_date, page: 1, limit: N)` | **Terminal** ranked top-N + aggregates in one call. Ranks by **billed/invoiced revenue** (`entity_key: 'revenue'`) — a partner can rank with revenue while having 0 closed-won deals. |
+| 3 | `performance(action: 'overall', entity_key, <window>, page, limit: 100)` — **every page until `has_more` is false** — the window param depends on the metric: `revenue` → `start_date` / `end_date` (the charge date); `deals` → `closed_from` / `closed_to` (the close date) | The data for the ranking. `limit` counts charges/deals, NOT partners: each page holds only that page's partial totals, so **add up each partner across all pages, then rank and cut to top N**. Ranks by **billed/invoiced revenue** (`entity_key: 'revenue'`) — a partner can rank with revenue while having 0 closed-won deals. |
 | 4 | `partners(action: 'list', page: 1, limit: 100)` | Roster (name + status) — canonical for the status distribution + at-risk segment, **only when the roster is small** (see §Segmentation). |
-| 5 | `company_invoices(action: 'summary')` | Collections line (optional). |
+| 5 | `company_invoices(action: 'summary', page, limit: 100)`, every page | Collections line (optional). |
 
 ### Empty vs. unavailable (Path A)
-The tool is **live**. A successful response with `total_revenue` 0 and `top_partners: []` is
+The tool is **live**. A successful response with `revenue_total` 0 and `revenue_top_100: []` is
 **valid empty data** (a tenant with no production yet) — render the zeros, omit the leaderboard,
 and do NOT fall back. Only fall back when the tool is **absent** from the toolset or **errors**.
 
 ### Fallback — Path A unavailable
 If absent/errors, **silently use Path B**, unwindowed. Note: `performance(action:'overall')`
-**requires a date range** — pass a wide lifetime range (e.g. `2015-01-01` → today), never omit
-dates. Never mention tools or "unavailable" to the user.
+**requires a date range** (a call with none is refused) — pass a wide lifetime range (e.g.
+`2015-01-01` → today), never omit dates. Never mention tools or "unavailable" to the user.
 
-`overall` (Path B) is terminal — it returns ranking + aggregates together; do NOT loop
+`overall` (Path B) needs no per-partner follow-up once its pages are added up; do NOT loop
 per-partner `partner_artifacts`/`commissions` across the WHOLE portfolio. The only
 per-partner fetch is the **capped bottom-K deep-dive** (K ≈ 5), and only when the roster is
 small (§Segmentation). For depth on one partner, suggest
@@ -100,7 +101,8 @@ small (§Segmentation). For depth on one partner, suggest
 
 For exact response field paths per tool, consult
 [`references/mcp-field-paths.md`](references/mcp-field-paths.md). Backend gotchas apply
-(dates `YYYY-MM-DD`; numerics arrive as strings; loose JSON parsing).
+(send dates as `YYYY-MM-DD`; numbers may be strings; the currency is the company's own, never
+assume `$`).
 
 ### Error handling
 - Partner-only account → gate message (see §Account type), STOP.
@@ -117,7 +119,7 @@ The fine **status distribution** (Onboarding / Prospecting / No-status) and the
 **needs-attention bottom-K deep-dive** both require the full roster
 (`partners(action:'list')`), which does NOT scale to tens of thousands. Gate them by size:
 
-- **Total partner count ≤ ~300** (≈ ≤2 pages at `limit: 250`) — fetch the roster and run
+- **Total partner count ≤ ~300** (≈ 3 pages; `limit` is at most 100) — fetch the roster and run
   those sections: coarse-rank every partner per
   [`partner-health-model.md`](references/partner-health-model.md) in **coarse** mode
   (Production + Status), segment by band (hard-rule caps apply: Inactive → At-risk, etc.),
@@ -134,7 +136,8 @@ The fine **status distribution** (Onboarding / Prospecting / No-status) and the
 
 Always-applicable notes:
 
-- **Top performers**: top N by revenue (billed/invoiced on Path B; lifetime on Path A), with deal count.
+- **Top performers**: top N by revenue (billed/invoiced on Path B; lifetime on Path A), with the number
+  of charges (or of deals, when ranking by deals).
 - The **No status configured** cohort (small-roster path) is itself a coarse signal — a large
   no-status share is the #1 item (action = "segment the roster & assign statuses", not pipeline).
 - **Coverage gaps / concentration**: producing vs dormant; top partner = X% of the ranked
@@ -201,12 +204,12 @@ Follow [`assets/template.html`](assets/template.html). Sections, in order:
 3. **Quick facts** (`.quick-facts` → `.fact`): Partners · Active · Revenue · Concentration.
    Revenue basis = **lifetime** (Path A) or **window** (Path B) — state which in `.fact-sub`.
    Add a 4th fact OR a line under the spotlight for the **collections** read from
-   `company_invoices`: "Invoiced $X · collected $Y · pending $Z" (program-wide; omit if absent).
+   `company_invoices`: "Collected $X · outstanding $Y" (program-wide; omit if absent).
    Numerals render in JetBrains Mono via `.fact-value`.
 4. **Spotlight** (`.spotlight` tone amber/red): the one-line read + 2–3 sentences
    (biggest signal · biggest risk · first move). Wrap key figures in `<span class="num">`.
 5. **Top performers** (`01 · Leaderboard`): `.table-wrap` table — `#` (`.rank`, rank 1
-   = `.rank.top`), Partner (+ optional `.cell-note`), Revenue, Deals (numeric cols mono).
+   = `.rank.top`), Partner (+ optional `.cell-note`), Revenue, Charges — or Deals, when ranking by deals (numeric cols mono).
    Caption the basis: "ranked by **lifetime** revenue" (Path A) / "ranked by revenue
    (**{window}**)" (Path B). On the **small-roster** path also label the board **coarse-ranked**
    (Production + Status), tail-only deep-scored — never imply every partner got the full model.
@@ -250,11 +253,11 @@ Silence empty sections (no "No X data" placeholders). The absence is the signal.
    full-model factors (incl. recency); keep every such claim grounded in that fetched data.
 3. **Label window-filtered vs current-state.** `overall`/`company` are window-filtered;
    `summary`/`list` are current state. Don't imply a status count is "this quarter".
-4. **Currency normalization.** `""`/`"$"`/`"$0"` → `$0`; thousand separators on non-zero.
-5. **Numerics arrive as strings** — `Number()`/`parseFloat` before computing/sorting.
-6. **Loose JSON parsing** — `partners(list)`/`summary` may return stringified arrays;
-   parse defensively. If parsing fails, surface an error — don't guess.
-7. **Producing-count honesty** — if `overall` only returns the top-N page, do not
+4. **Currency normalization.** `""`, a bare symbol or `"€0"` → zero, in the company's own symbol; thousand
+   separators on non-zero.
+5. **Numbers may arrive as strings** — `Number()`/`parseFloat` before computing/sorting.
+6. **If a response can't be read, surface an error** — don't guess.
+7. **Producing-count honesty** — if you stopped before the last page of `overall`, do not
    present a full-portfolio "X% producing" as if you saw every partner; scope the claim.
 8. **Test-data heuristic — flag, don't filter.** Placeholder partner names (`test`,
    `asdf`, numeric-only, the customer's own name) are likely test entries; note them,
@@ -266,9 +269,11 @@ Silence empty sections (no "No X data" placeholders). The absence is the signal.
 11. **Path A is lifetime / unfiltered** — never imply "this quarter" on the default
     snapshot; say "lifetime-to-date". Its revenue is the tool's total revenue (sum);
     partner / deal counts are current-state lifetime, not window-filtered.
-12. **`company_invoices` is COMPANY-level** (program-wide collections) — never attribute
+12. **A ranking or a collections total from one page is wrong, not approximate.** If you could not read
+    every page, say the figure is partial.
+13. **`company_invoices` is COMPANY-level** (program-wide collections) — never attribute
     invoiced / collected / pending totals to a single partner.
-13. **`active_partners` is the snapshot's own count** — it can read 0 even when partners have
+14. **`active_partners_total` is the snapshot's own count** — it can read 0 even when partners have
     roster status "Live" (different semantics). Don't equate "0 active" with "nothing live /
     dormant program"; label it as the snapshot's active count, and if it conflicts with partners
     you know are Live, state the basis rather than declaring the program dead.
@@ -283,7 +288,8 @@ Claude:
 2. list_accounts → customer self = "Northwind" (header) + gate passes (customer role).
 3. get_partner_overall_stats → one call: 4,200 partners (1,180 active / 240 pending),
    total/won deals, total revenue (lifetime), top 100 by revenue.
-4. company_invoices(action: 'summary') → invoiced / collected / pending (collections line).
+4. company_invoices(action: 'summary') ×3 pages, added up → collected / outstanding;
+   performance(action: 'company') → the currency symbol.
 5. 4,200 > ~300 → no full roster: render headline totals + top-100 leaderboard + a coarse
    Active/Pending/Other row + the "full-roster segmentation not run (4,200)" note.
 6. Renders the portfolio-pulse HTML per the template (basis labelled "lifetime").

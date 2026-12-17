@@ -41,17 +41,22 @@ No date window — pending is current state. "Age" is how long each item has wai
 |---|-----------|----------|
 | 1 | `list_accounts` | Customer-side `name` (header) + account gate. |
 | 2 | `partners(action: 'pending')` | Partner applications awaiting approval. |
-| 3 | `referrals(action: 'search', os_referral_type: 'Referral', filter_status: 'pending')` | Referrals awaiting review. |
-| 4 | `referrals(action: 'search', os_referral_type: 'Deal Registration', filter_status: 'pending')` | Deal registrations awaiting review. |
+| 3 | `referrals(action: 'search', os_referral_type: 'Referral', filter_status: 'pending', direction: 'inbound', limit: 25)` | Referrals awaiting review, newest first. |
+| 4 | `referrals(action: 'search', os_referral_type: 'Deal Registration', filter_status: 'pending', direction: 'inbound', limit: 25)` | Deal registrations awaiting review, newest first. |
+| + | same call, **last page** — only when `has_more` is true | The oldest items. Page = `ceil(total_count / 25)`, plus the page before it to fill 25 rows. |
 
-`os_referral_type` is **required** for `search` — that's why referrals + deal
-registrations are two separate calls. `filter_status` matches Bubble **literally** —
-use the exact lowercase `pending`. Honor the user's type filter by skipping the
+Two calls because the rows don't say whether they are a referral or a deal registration: the call
+tells you. `direction: 'inbound'` keeps out the referrals your company SENT to partners: those wait on the
+partner, not on you, and they come mixed in without it. `filter_status` is an exact match: lowercase `pending`.
+
+**Never build the worklist from page 1 alone when there are more pages:** rows come newest first, so
+page 1 hides exactly the overdue items this skill exists to show.
+
+ Honor the user's type filter by skipping the
 queues they excluded.
 
 For response field paths, see [`references/mcp-field-paths.md`](references/mcp-field-paths.md)
-(provisional — validate on first run). Backend gotchas: numerics arrive as strings;
-parse `"Submitted On"` dates loosely; some payloads are stringified JSON.
+(numbers may be strings; dates are ISO timestamps).
 
 ### Error handling
 - Partner-only account → gate message, STOP.
@@ -61,8 +66,9 @@ parse `"Submitted On"` dates loosely; some payloads are stringified JSON.
 
 ## Triage logic (age / SLA)
 
-- Compute each item's **waiting age** from `"Submitted On"`. For partner applications,
-  use an applied/created date if present; if none, list it without an age and say so.
+- Compute each item's **waiting age** from `submitted_on` (all three queues have it). If it is
+  empty, list the item without an age and say so.
+- **Queue totals come from `total_items` / `total_count`**, not from the rows you fetched.
 - Merge all three types into ONE **worklist, oldest-first**, each row tagged with its
   type (Partner app · Referral · Deal reg).
 - **SLA color by age:** 🔴 > 14 days · 🟡 7–14 · 🟢 < 7.
@@ -111,8 +117,9 @@ these SKILL instructions + CSS class names stay English.
    Deal regs · Oldest wait. Numerals in mono via `.fact-value`.
 4. **Spotlight** (tone): what to clear first + the most-stuck item.
 5. **Worklist** (`01 · Worklist`, `.table-wrap`): Age (oldest first; SLA-colored
-   `.status-pill`) · Type (tag) · Item · Waiting since · Action (deep-link
-   "Approve in dashboard" using the account's `dashboard_url`).
+   `.status-pill`) · Type (tag) · Item (+ the sending partner in a `.cell-note` for referrals) ·
+   Waiting since · Action (a link to the row's `deep_link`, which opens that exact item; fall back to
+   the account's `dashboard_url`).
 6. **Footer** — Euler wordmark + "Pending Approvals · {Customer}".
 
 Status-pill tones for the Age column: 🔴 `red` (>14d) · 🟡 `amber` (7–14d) · 🟢 `green`
@@ -120,16 +127,17 @@ Status-pill tones for the Age column: 🔴 `red` (>14d) · 🟡 `amber` (7–14d
 
 ## Anti-hallucination rules (not optional)
 
-0. **No internal IDs** in output (referral id, partner_id, etc.).
+0. **No internal IDs as visible text** (referral id, partner_id, etc.). A `deep_link` is fine as a
+   link target.
 1. **Read-only — never claim to have approved anything.** The action column deep-links
    to the dashboard; the skill does not call any write tool.
 2. **Age only from a real parseable date.** If an item has no parseable
-   `"Submitted On"` / applied date, show "—" / "date n/a" — never fabricate an age.
+   `submitted_on`, show "—" / "date n/a" — never fabricate an age.
 3. **`filter_status: 'pending'` is a literal match** (exact lowercase). Don't invent
    other status spellings.
-4. **Numerics arrive as strings** — parse before sorting/counting.
-5. **Loose JSON parsing** — `partners(pending)` / `referrals(search)` may return
-   stringified arrays; parse defensively. If parsing fails, surface an error — don't guess.
+4. **Numbers may arrive as strings** — parse before sorting/counting.
+5. **Blank names are real items** — show "Unnamed application" / "Unnamed company", keep them in the
+   counts. If a response can't be read, surface an error — don't guess.
 6. **Test-data heuristic — flag, don't filter.** Placeholder names (`test`, `asdf`,
    numeric-only) are likely test entries; note them, keep in counts.
 7. **Silence empty queues** (no "No X" rows); "Inbox zero" only when ALL are empty.
@@ -145,8 +153,8 @@ Claude:
 1. Reads this skill.
 2. list_accounts → customer self = "Acme PRM" (header) + gate passes.
 3. partners(action: 'pending') → 2 partner applications awaiting approval.
-4. referrals(search, os_referral_type: 'Referral', filter_status: 'pending') → 5 pending.
-5. referrals(search, os_referral_type: 'Deal Registration', filter_status: 'pending') → 3 pending.
+4. referrals(search, os_referral_type: 'Referral', filter_status: 'pending', direction: 'inbound') → 5 pending.
+5. referrals(search, os_referral_type: 'Deal Registration', filter_status: 'pending', direction: 'inbound') → 3 pending.
 6. Merge → 10 items, oldest-first; oldest is a referral waiting 23 days (🔴).
 7. Renders the triage worklist HTML.
 

@@ -66,16 +66,16 @@ One partner + one customer pairing per invocation — do not fan out across acco
 
 The **QBR subset, self-scoped** — ~5–6 calls. For exact response field paths and the
 backend quirks per tool, consult [`references/mcp-field-paths.md`](references/mcp-field-paths.md)
-(numerics arrive as strings; `referrals` is loose JSON; dates are `YYYY-MM-DD`).
+(numbers may be strings; send dates as `YYYY-MM-DD`, they come back as ISO timestamps).
 
 | # | Tool call | Provides |
 |---|-----------|----------|
 | 1 | `list_accounts` | Account gate + `partner_id` + customer `affiliate_company_name` (header). |
 | 2 | `performance(action:'partner', partner_id, start_date, end_date)` | **Window** headline metrics: closed-won revenue, deal count, win rate, sales cycle, ACV. |
-| 3 | `partner_artifacts(action:'deals', partner_id)` | **Lifetime** open pipeline (`Deal name`, stage, `Amount`). |
+| 3 | `partner_artifacts(action:'deals', partner_id)` | **Lifetime** open pipeline (name, stage, amount when shared). |
 | 4 | `commissions(action:'partner', partner_id, start_date, end_date)` | **Window** commissions earned + breakdown. |
-| 5 | `referrals(action:'for_partner', partner_id)` | **Lifetime** referrals submitted (+ `Submitted On` dates). |
-| 6 | `partner_artifacts(action:'agreements', partner_id)` | Agreements — `Status` + `Signed On`. |
+| 5 | `referrals(action:'for_partner', partner_id, direction:'inbound')` | **Lifetime** referrals submitted (+ submission dates). |
+| 6 | `partner_artifacts(action:'agreements', partner_id)` | Agreements — status + signature date. |
 
 **These six are exactly the signals the health model needs** — so the score in §Your health
 score is computed from data already in hand, **no extra calls**. (This is the light scorecard:
@@ -83,6 +83,11 @@ no attribution split, no historical quarters, no invoices — those are `generat
 retrospective.)
 
 ### Error handling
+- **`gate` + `error` in a response** → the partner's access is blocked (e.g. an unfinished onboarding flow).
+  This is not empty data: follow `references/account-gate.md` § Portal access block.
+- **Deal amounts absent** → the customer doesn't share them with partners. Follow "Hidden deal amounts" in
+  [`partner-health-model.md`](references/partner-health-model.md); the Revenue fact uses billed revenue, the
+  Pipeline section lists deals without the Amount column, and one `.note` says why.
 - Customer-only account → friendly gate message (see §Account type), STOP.
 - `partner_not_in_consent` → tell the user to disconnect + reconnect and include this account
   in their consent selection; do not render a partial scorecard.
@@ -196,7 +201,7 @@ Follow [`assets/template.html`](assets/template.html). Sections, in order. Secti
 5. **02 · Pipeline** — `.table-wrap` table of the **top 5 open deals** by Amount (Deal · Stage ·
    Amount, numeric); a `.note` for the rollup ("+ N more open deals under $1K (…)"). **CONDITIONAL:
    omit the whole section if no open deals.**
-6. **03 · Commissions** (`{Window}`) — `.note` prose ("Earned in {window}: $X …"). **CONDITIONAL:
+6. **03 · Commissions** (`{Window}`) — `.note` prose ("Earned in {window}: $X · still to be paid: $Y"). **CONDITIONAL:
    omit if empty.**
 7. **04 · Referrals** (lifetime) — `.note` prose (count + most recent; test-data note if it fires).
    **CONDITIONAL: omit if none.**
@@ -229,16 +234,14 @@ themselves, so frame findings as levers ("your biggest lift is …"), not verdic
 4. **Zero-denominator collapse** — when 0 deals closed in the window, OMIT (do not render as zero)
    the win-rate / sales-cycle / ACV fact. Undefined, not "0.00%".
 5. **Numerics arrive as strings** → `Number()` every count/revenue/percent **before** any math or
-   sort. Currency normalization: treat `""`/`"$"`/`"$0"`/`"$0.00"` as `$0`; non-zero with thousand
-   separators (`$1,234,567`).
-6. **Recency / aging only from real, parseable dates** — referral `Submitted On` and any real deal
-   date. The deals `last_stage_change_date` is a **duration** string; values **≥ 9999 days** are the
-   null/garbage sentinel — **ignore** them. Never write "stalled N days" from the sentinel.
+   sort. Currency normalization: treat `""`, a bare symbol, `"€0"` and `"€0.00"` as zero; non-zero with
+   thousand separators. Use the company's own symbol (`€1,234,567`), never assume `$`.
+6. **Recency / aging only from real, parseable dates** — referral `submitted_on`, and the deals'
+   `last_stage_change_date` and `close_date`. Ignore an empty date or one before 2000.
 7. **Test-data heuristic — flag, don't filter.** Placeholder names (`asdf`, `test`, `foo`, purely
    numeric, or the customer's own name as a referral) are likely test entries; note them, **keep
    them in the counts**. The partner owns that cleanup decision.
-8. **Loose JSON parsing** — `referrals(for_partner)` has a serialization quirk (commas vs colons in
-   `result_per_page`); parse defensively. On parse failure, show the count, not fabricated rows.
+8. **If a response can't be read,** show the count if you have it, never fabricated rows.
 9. **One partner + one customer per invocation.** If the user has multiple partner accounts, ask
    which (see §Inputs); never aggregate across customers.
 10. **Read-only** — this skill surfaces and prioritizes the partner's own numbers; it **never**
@@ -258,7 +261,7 @@ Claude:
    win rate (shown, deals > 0), ACV.
 4. partner_artifacts(action:'deals', partner_id) → open pipeline: $18k across 2 open deals.
 5. commissions(action:'partner', partner_id, start, end) → $1,440 earned this window.
-6. referrals(action:'for_partner', partner_id) → 3 lifetime, most recent ~6 weeks ago.
+6. referrals(action:'for_partner', partner_id, direction:'inbound') → 3 lifetime, most recent ~6 weeks ago.
 7. partner_artifacts(action:'agreements', partner_id) → MNDA + Partner Agreement, both signed.
    → Health (full mode, no extra calls): Production 24/35 · Pipeline 8/20 · Engagement 14/20 ·
      Foundation 15/15 · Recency 3/10 → score 64/100, band Watch (no cap fired). Lowest

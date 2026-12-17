@@ -32,7 +32,7 @@ Same resolution as `generate-qbr`:
 
 1. `list_accounts` if the user has an account with that partner.
 2. Otherwise `partners(action: 'list', filter_name: '<name>')` and match
-   on `"Partner name"` (case-insensitive substring).
+   on `partner_name` (case-insensitive substring).
 3. If multiple matches, list with `status` and ask the user to pick.
 
 ### 2. (Optional) Lookback window
@@ -62,24 +62,24 @@ instead of a quarter. Skip steps only if the user's framing excludes them
 | 1 | `list_accounts` | Customer-side name (rarely rendered in briefing — internal prep doesn't need a doc header) |
 | 2 | `partners(action: 'list', filter_name: '<name>')` | Resolves `partner_id`. Skip if user provided one. |
 | 3 | `performance(action: 'partner', partner_id, start_date, end_date)` | Headline movement in the window |
-| 4 | `partner_artifacts(action: 'deals', partner_id, page: 1, limit: 20)` | All-time pipeline — used for "what they'll want to discuss" + "what you should bring up" |
+| 4 | `partner_artifacts(action: 'deals', partner_id, page: 1, limit: 50)` | All-time pipeline — used for "what they'll want to discuss" + "what you should bring up" |
 | 5 | `commissions(action: 'partner', partner_id, start_date, end_date)` | Recent commission events |
-| 6 | `referrals(action: 'for_partner', partner_id, page: 1, limit: 20)` | All-time referrals; filter to the window by parsing `"Submitted On"`. **Cap at ~2 pages** — this is a 30-second read; if the window isn't fully covered, report an approximate floor ("40+ in 30d"), don't paginate the whole history. |
+| 6 | `referrals(action: 'for_partner', partner_id, direction: 'inbound', page: 1, limit: 20)` | All-time referrals; newest first, so filter to the window by `submitted_on` and stop at the first row older than it. **Cap at ~2 pages** — this is a 30-second read; if the window isn't fully covered, report an approximate floor ("40+ in 30d"). |
 | 7 | `partner_artifacts(action: 'agreements', partner_id)` | Open agreement blockers |
 | 8 | `influenced_sourced_deals(partner_id, start_date, end_date)` | Sourced vs Influenced split for the window. Adds depth to "what they'll want to talk about" — partners commonly raise attribution disputes. |
 | 9 | `performance(action: 'partner', partner_id, prev_window_dates)` | Previous window (e.g. 30 days before the current 30-day window) for delta indicators in the hero facts (`.fact-sub`). |
 
 For exact field paths per tool, consult
 [`references/mcp-field-paths.md`](references/mcp-field-paths.md).
-The same backend serves this skill and `generate-qbr`; the same gotchas
-apply (date format `YYYY-MM-DD` for `performance`, `last_stage_change_date`
-is a duration not a timestamp, JSON serialization bugs on
-`referrals(for_partner)`).
+The same backend serves this skill and `generate-qbr`; the same rules apply (send dates as
+`YYYY-MM-DD`; dates come back as ISO timestamps; the currency is the company's own, never
+assume `$`).
 
 ### Error handling
 
-Inherits from `generate-qbr`: `partner_not_in_consent` → abort with reconnect
-instructions; tool errors mid-run → render the rest and add a footnote.
+Inherits from `generate-qbr`: `partner_not_in_consent` → the admin also has partner accounts of
+their own; reconnecting does not help, so follow `references/mcp-field-paths.md` §
+"partner_not_in_consent"; tool errors mid-run → render the rest and add a footnote.
 A briefing is short, so if any single tool fails, a footnote is fine —
 don't add a giant red banner.
 
@@ -247,19 +247,14 @@ concerns. Briefing-specific additions are flagged with [BRIEFING].
    - Bad: "the partner should send more referrals" (that's the
      partner's job, not yours)
 
-5. **Aging signals — bounded by data quality** (inherited from QBR
-   Rule 15, refined v0.8.0). `last_stage_change_date` is a duration
-   string. Values **≥ 9999 Days** (e.g. `"20599 Days"`) are the
-   sentinel/null garbage — never use. Values **< 9999 Days**
-   (e.g. `"19 Days"`, `"389 Days"`, `"942 Days"`) ARE real aging
-   signals and can be cited: *"Everest closed-won 19 days ago"*,
-   *"Best Buy in Demo Scheduled for 493 days — push or disqualify"*.
-   For referrals, `"Submitted On"` is a real date and aging is
-   straightforwardly derivable.
+5. **Aging signals come only from real dates** (inherited from QBR Rule 15). Today minus
+   `last_stage_change_date` (deals) or `submitted_on` (referrals): *"Everest closed-won 19 days
+   ago"*, *"Best Buy in Demo Scheduled for 493 days — push or disqualify"*. An empty date, or one
+   before 2000, means no date: no aging claim.
 
 6. **Currency normalization** (inherited from QBR Rule 5). Treat `""`,
-   `"$"`, `"$0"`, `"$0.00"` all as zero. Display zero as omitted (per
-   Rule 1) or as `$0` only when the row is contextually material.
+   a bare symbol (`"€"`), `"€0"`, `"€0.00"` all as zero. Display zero as omitted (per
+   Rule 1) or as zero (`€0`) only when the row is contextually material.
 
 7. **Tier-conditional framing** (inherited from QBR Rule 13). The
    "What they'll likely want to talk about" inference adapts to
@@ -299,7 +294,7 @@ Claude:
 3. performance(action: 'partner', partner_id, '2026-04-25', '2026-05-25')
 4. partner_artifacts(action: 'deals', partner_id) → 19 deals lifetime
 5. commissions(action: 'partner', ...) → empty for the window
-6. referrals(action: 'for_partner', partner_id) → 18 lifetime, 7 in
+6. referrals(action: 'for_partner', partner_id, direction: 'inbound') → 18 lifetime, 7 in
    the last 30 days (heavy referral activity from April)
 7. partner_artifacts(action: 'agreements', partner_id) → 3 Complete + 2 Pending
 8. Renders briefing markdown per the template.

@@ -53,7 +53,7 @@ message; never show the user `forbidden_scope` or any `euler_*` code.
 ## Inputs (optional — never block)
 
 No date window — progress is current state; "overdue" comes from the tool's own
-`overdue_count` / `flow_due_date`, never a user-supplied window.
+`overdue_count` plus the flow's due date, never a user-supplied window.
 
 | Input | Default | Accepts |
 |---|---|---|
@@ -66,27 +66,31 @@ One partner + one customer pairing per invocation — do not fan out across acco
 
 3 fixed calls + one progress call per assigned flow. For exact response field paths per
 tool, consult [`references/mcp-field-paths.md`](references/mcp-field-paths.md) (both
-`partner_flow_*` tools are `scope: partner`; a customer-admin session cannot see them).
+calls are partner-only actions of the `flows` tool; a customer-admin session is refused).
 
 | # | Tool call | Provides |
 |---|-----------|----------|
 | 1 | `list_accounts` | Account gate + `partner_id` + customer `affiliate_company_name` (header). |
-| 2 | `partner_flow_details` (`partner_id`, **no drill-down param**) | The partner's currently-assigned flows — `flow_id`, title, type. The discovery anchor; do NOT pass `name`/`flow_id`/`flow_step_id` here (they are mutually exclusive drill-downs). |
-| 3 | `partner_flow_progress` (`partner_id`, `flow_id`) — **once per flow** | `percent_complete`; counts (`total_steps`, `done_count`, `failed_count`, `to_do_count`, `overdue_count`); per-status detail lists (`to_do_details` / `overdue_details` / `done_details` / `failed_details`); `flow_title`, `flow_type`, `flow_due_date`, `flow_due_in_days`, `certification_badge`. |
+| 2 | `flows(action: 'partner_flow_details', partner_id)` — **no drill-down param** | The partner's currently-assigned flows — `flow_id`, name, type, due date — in three lists: **join them and keep one row per `flow_id`**. The discovery anchor; do NOT pass `name`/`flow_id`/`flow_step_id` here (they are mutually exclusive drill-downs). |
+| 3 | `flows(action: 'partner_flow_progress', partner_id, flow_id)` — **once per flow** | `percent_complete`; counts (`total_steps`, `done_count`, `failed_count`, `to_do_count`, `overdue_count`); per-status detail lists (`to_do_details` / `overdue_details` / `done_details` / `failed_details`); `flow_title`, `flow_type`, `flow_due_date`, `certification_badge`. |
+| 4 | `referrals(action: 'for_partner', partner_id, limit: 1)` | **Only to learn whether a flow is locking the portal.** A `FLOW LOCK` answer names it in `cause_of_block`. Ignore the referral data, and ignore any other answer. |
 
-Realistically 1–5 flows. Cap at ~8 progress calls; if a partner has more, render the
-top 8 by urgency and add a one-line footnote.[^cap] A non-assigned or empty flow returns
-empty counts + empty detail lists (**not** an error) → **skip it silently**.
+Usually 1–5 flows, but 15 happens. Make the progress calls 3–4 at a time and retry a failed one once. Cap at
+20 flows, taking the earliest `flow_due_date` first; beyond that, say how many are not shown and that the
+overall % covers only the ones read. A flow with `total_steps` 0 → **skip it silently**.
 
-[^cap]: A partner with >8 assigned flows is unusual; the cap bounds the call count. Order by urgency (overdue first) before truncating so the cut never hides an overdue flow.
+**Render at most 8 per-flow sections**, most urgent first, and list the remaining flows in one `.note`
+(name + %). The overall % and the facts still count every flow read.
 
 ### Error handling
+- **`gate` + `error` in a response** → the partner's access is blocked (e.g. an unfinished onboarding flow).
+  This is not empty data: follow `references/account-gate.md` § Portal access block.
 - Customer-only account → friendly gate message (see §Account type), STOP.
 - `backend_data_issue` on `list_accounts` → surface its `support_email`, note reconnecting
   won't help, and continue with whatever the flow tools return.
 - `forbidden_scope` escaping mid-run → translate via `references/account-gate.md` into the
   friendly message; never surface the raw code.
-- Any single `partner_flow_progress` empty/errors → skip that flow; one-line footnote at
+- Any single progress call empty/errors → skip that flow; one-line footnote at
   the end if a named flow could not be read. No giant banner.
 - **Zero assigned flows** → a positive empty state ("Nothing's assigned to you with
   {Customer} yet"), no tables, no fabricated rows.
@@ -99,12 +103,15 @@ empty counts + empty detail lists (**not** an error) → **skip it silently**.
   Σ`total_steps` = 0 → render **"—"**, not "0%".
 - **Per-flow status / tone** (first match wins):
   - 🟢 **Done** — `percent_complete` = 100% (certification badge earned, for Certification flows)
-  - 🔴 **Overdue** — `overdue_count` > 0
+  - 🔴 **Overdue** — `overdue_count` > 0 **and** the flow has a due date in the past (`overdue_count` also
+    counts flows with no due date: those are to-do, not overdue)
   - 🟡 **In progress** — started (`done_count` > 0), no overdue
   - ⚪ **Not started** — `done_count` = 0
 - **Hero tone + spotlight** follow the **worst** per-flow status: any flow overdue → red;
   else any in progress → amber; all done → green.
-- **Spotlight = the single most-urgent move:** the flow with overdue steps (or, if none
+- **A locking flow comes first, whatever its dates.** When call 4 names one, it is the spotlight and section
+  01, with the reason: "{Customer} shows you deals, referrals and commissions only after you finish this."
+- **Spotlight = the single most-urgent move** (when nothing is locked): the flow with overdue steps (or, if none
   overdue, the soonest `flow_due_date`) + its top blocking step from `overdue_details` /
   `to_do_details`. e.g. "Finish *{step}* in *{flow}* — due {date}."
 - **Most urgent first:** order the per-flow sections **overdue → due-soon → in-progress → done**.
@@ -177,7 +184,8 @@ Follow [`assets/template.html`](assets/template.html). Sections, in order:
    `.section-title` line "{pct}% complete · {done}/{total} steps · {flow_type}" + a
    `status-pill` (tone). Then a `.progress` bar — tone class (`green`|`amber`|`red`) matches
    the flow status, fill width set inline `style="width:{pct}%"` on the inner `.bar`. Then an
-   `.attention` block listing **only the to_do + overdue steps** as `.att-row`s
+   `.attention` block listing **only the open steps, each once** (an overdue step is also in the
+   to-do list: show it only as overdue) as `.att-row`s
    (`att-name` = step title; `att-meta` = type + "overdue {date}" / "to do"); **done steps
    collapsed into the header count** (never enumerated). A `.note` line "🏅 Certification badge
    earned." **only when `certification_badge` is a real URL.**
@@ -187,7 +195,7 @@ Follow [`assets/template.html`](assets/template.html). Sections, in order:
 | Emoji | Pill | Meaning |
 |-------|------|---------|
 | 🟢 | `status-pill green` Done | `percent_complete` = 100% (cert badge earned) |
-| 🔴 | `status-pill red` Overdue | `overdue_count` > 0 |
+| 🔴 | `status-pill red` Overdue | `overdue_count` > 0 and the due date has passed |
 | 🟡 | `status-pill amber` In progress | `done_count` > 0, no overdue |
 | ⚪ | `status-pill gray` Not started | `done_count` = 0 |
 
@@ -209,14 +217,13 @@ positive empty state, no per-flow sections at all.
    rejected as `partner_not_in_consent`).
 3. **Overall % = Σ`done_count` / Σ`total_steps`** across flows — never the average of per-flow
    percents. State the basis. Zero-denominator (Σ total = 0) → render **"—"**, not "0%".
-4. **Numerics arrive as strings** → `Number()` every count/percent **before** any math or sort.
-5. **Detail lists are loose JSON-string concats** of `{title, description, type}` (same posture
-   as `referrals`) → parse defensively. **On parse failure, show the count, not a fabricated
-   step list** — never invent step titles.
+4. **Numbers may arrive as strings** → `Number()` every count/percent **before** any math or sort.
+5. **If a step list can't be read, show the count, not a fabricated list** — never invent step
+   titles. Step counts come from the progress call, never from `flow_number_of_steps`.
 6. **`certification_badge` sentinels** — `"Not earned yet."` / `"No image attached."` are NOT
    URLs; never render them as an image/link. Show "🏅 badge earned" **only** on a real URL.
-7. **"Overdue" only from tool data** — `overdue_count` / `flow_due_in_days` (negative = overdue).
-   Never infer overdue from a date you computed yourself.
+7. **"Overdue" needs both signals** — `overdue_count` > 0 and a due date in the past. Never from one of
+   them alone, and never from `flow_due_in_days` (it is the configured deadline length, not a countdown).
 8. **Test-data heuristic — flag, don't filter.** Placeholder flow titles (`test`, `asdf`,
    numeric-only) are likely test entries; note them, keep them in the counts.
 9. **One partner + one customer per invocation.** If the user has multiple partner accounts,
@@ -233,11 +240,11 @@ Claude:
 1. Reads this skill.
 2. list_accounts → one type:'partner' entry, affiliate_company_name = "Lumon Industries"
    → gate passes (partner role); partner_id resolved from that entry.
-3. partner_flow_details(partner_id) → 3 assigned flows:
+3. flows(action: 'partner_flow_details', partner_id) → 3 assigned flows:
      • "Partner Onboarding" (Onboarding)
      • "Sales Certification" (Certification)
      • "Q2 Enablement To-Do" (Custom)
-4. partner_flow_progress(partner_id, flow_id) ×3 →
+4. flows(action: 'partner_flow_progress', partner_id, flow_id) ×3 →
      • Partner Onboarding: 100% — done_count 8 / total 8, overdue 0      → 🟢 Done
      • Sales Certification: 60% — done_count 6 / total 10, overdue_count 1 → 🔴 Overdue
      • Q2 Enablement To-Do: 0% — done_count 0 / total 5                   → ⚪ Not started
@@ -254,7 +261,7 @@ User: opens the HTML in a browser / saves as PDF and works the overdue step firs
 ## Why this skill exists
 
 Per-flow completion data — `percent_complete`, step buckets, due dates, certification
-badges — is exposed **only** on the partner side (`partner_flow_*`, `scope: partner`); the
+badges — is exposed **only** on the partner side (the partner actions of `flows`); the
 customer surface has no per-partner progress, so a customer-admin "who's stuck" view isn't
 feasible today. my-onboarding is the partner's self-service onboarding view: one prompt →
 a one-screen read of what's done, what's left, and what's overdue across the flows one

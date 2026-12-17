@@ -1,60 +1,74 @@
-# MCP field paths — my-deals
+# EULER MCP — response field paths for `my-deals`
 
-## list_accounts — always first (gate + partner_id)
+> Load this only when extracting fields. SKILL.md says which tool to call; this says what comes back.
+> Verified against staging on 2026-12-17. If a field is missing here, do not invent it.
+
+## Read this first (applies to every tool)
+
+- **Keys are snake_case** (`partner_name`, `submitted_on`). A few tools still use other spellings;
+  those are written below exactly as they arrive.
+- **Numbers may arrive as strings or as numbers** — coerce before any math or sort.
+- **Dates arrive as ISO timestamps** (`2026-04-01T18:34:22.394Z`); render `YYYY-MM-DD`. An empty string
+  means no date. Ignore a date before 2000: it is a "no value" placeholder, not a real date.
+- **Currency is whatever the company uses.** Use the symbol on the value (`€1234.50`) or the row's
+  `currency`. Never assume `$`. A bare symbol (`"€"`) or `""` means zero.
+- **`deep_link`** on a row opens that record in EULER: use it as the link target. Never print it, or the
+  ids inside it, as visible text.
+- **Pages:** when a response has `has_more: true` there is more data. `total_count` / `total_items` count
+  everything, not just the page.
+- **Too many calls at once** can fail with `429 Too Many Requests`. Make at most 3–4 calls at a time, and
+  retry a failed READ once.
+
+## `list_accounts`
 
 ```
 accounts[].type                    "customer" | "partner"
-accounts[].partner_id              use ONLY from the type:'partner' entry
-accounts[].affiliate_company_name  customer name for this partner (header + gate)
-accounts[].dashboard_url           deep-link for the gate redirect message
-consent_summary { ... }
-backend_data_issue? { reason, message, action_required, support_email }
+accounts[].name                    customer row: the customer's name · partner row: the partner's name
+accounts[].partner_id              partner rows only (null on customer rows)
+accounts[].affiliate_company_name  partner rows only: the customer hosting the partnership
+accounts[].dashboard_url           EULER web URL for that role
+consent_summary.hidden_count       accounts the user has but did not approve for this connection
+backend_data_issue?                { reason, message, action_required, support_email }
 ```
 
-`partner_id` must come from the `type: 'partner'` entry — never from
-`partner_directory_search` (those are directory `profile_id`s, rejected as
-`partner_not_in_consent` by downstream tools).
+## Portal access block — `gate`
 
-## partner_artifacts(action:'deals', partner_id) — lifetime
-
-Returns the partner's full deal list (open + closed). Key fields:
+Any partner tool can answer `status: "success"` and still refuse:
 
 ```
-[].Deal name              string  — the deal label to display
-[].stage                  string  — funnel stage (e.g. Qualified, Demo, Negotiating, Contracting, Closed Won, Closed Lost)
-[].Amount                 string  — numeric as string; parse with Number(); format as currency
-[].last_stage_change_date string  — DURATION (days elapsed in current stage)
+response: { error, gate: "FLOW LOCK" | "CONTACT" | …, cause_of_block }
 ```
 
-### `last_stage_change_date` aging rule (critical)
+Check for `gate` + `error` before reading data. It is **not** empty data. See
+[`account-gate.md`](account-gate.md) § Portal access block.
 
-`last_stage_change_date` is a duration string representing the number of days the deal has
-been in its current stage. **Values ≥ 9999 days are a null/garbage sentinel** — the backend
-emits this when no real date is available. Rules:
+## `partner_artifacts(action: 'deals', partner_id, page, limit)` — lifetime
 
-- `Number(last_stage_change_date) < 9999` → valid; render as "N days in stage" in `.cell-note`
-- `Number(last_stage_change_date) >= 9999` → sentinel; **NEVER render as aging**; omit the `.cell-note` entirely
-- When `last_stage_change_date` is absent or non-numeric → treat as sentinel; omit aging
+```
+response.result: total_items, page, limit, Result[]
+Result[].deal_name
+Result[].crm_status              the stage ("Closed Won", "Closed Lost", "Stage2", …)
+Result[].amount                  no currency symbol; MAY BE ABSENT
+Result[].last_stage_change_date  ISO date the deal entered its current stage (not a duration)
+Result[].bound_type              "Inbound" (from the partner) | "Outbound" (sent to the partner)
+Result[].close_date              ISO date or ""
+```
 
-Do not fabricate aging from any other source. No aging = no `.cell-note`.
+Open = `crm_status` is neither closed-won nor closed-lost. Days in stage = today − `last_stage_change_date`.
+Rows have no currency: use the symbol `performance` returns or the `currency` in `commissions`.
+`limit` is at most 50: page until you have `total_items` rows.
 
-### Stage grouping for the pipeline table
+**`amount` absent on every row = the customer does not share deal amounts with partners.** Drop every amount,
+total and average and say so once; keep counts and stages.
 
-Group open deals by stage in funnel order (earliest → latest). Typical order:
-Qualified → Demo → Negotiating → Contracting → (other stages as they appear).
-Sort by `Amount` descending within each stage group.
+### Stage grouping
 
-Closed-won deals: surface count + total value in the hero quick-facts only.
-Closed-lost deals: omit from the report entirely if their total `Amount` is $0; include
-the count only if there is a non-zero lost amount worth surfacing.
+Group open deals by stage in funnel order (earliest → latest), using the stage names as they come. Within a
+stage, largest `amount` first; with no amounts, oldest `last_stage_change_date` first.
 
-### Numerics
+Closed-won: count (+ value, when shared) in the hero only. Closed-lost: leave out when its value is zero.
 
-All monetary fields arrive as strings. Always parse with `Number()` before arithmetic or
-formatting. Currency normalization: if no currency symbol is present, default to USD display.
+## `get_search_deals(deal_name, partner_id)` — one deal by name
 
-## get_search_deals(deal_name, partner_id) — single-deal lookup
-
-Use **only** when the user explicitly names a deal (e.g. "look up my Lumon deal"). Do not
-call this for the general pipeline view — `partner_artifacts(action:'deals')` already returns
-the full list. Returns the matching deal record with the same field shape as above.
+Only when the user names a deal. `response.result[]` with the same fields as above plus `partner_name` and
+`pipeline`. Never sort by amount here: it is refused when the customer hides amounts.

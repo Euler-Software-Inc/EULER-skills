@@ -12,7 +12,7 @@ Each factor is normalized to **0–100**, multiplied by its weight, and summed �
 |---|---|---|
 | Production | 0.35 | `performance(action:'partner')` — closed-won revenue + deal count in window |
 | Pipeline | 0.20 | `partner_artifacts(action:'deals')` — open pipeline value |
-| Engagement | 0.20 | `referrals(action:'for_partner')` — referrals submitted + recency |
+| Engagement | 0.20 | `referrals(action:'for_partner', direction:'inbound')` — referrals the partner submitted + recency |
 | Foundation | 0.15 | `partner_artifacts(action:'agreements')` — foundational agreements signed |
 | Recency | 0.10 | latest deal/referral date — days since last activity |
 
@@ -35,7 +35,17 @@ Absolute, NOT portfolio-relative — a partner's score is stable over time. `cla
 - **recency** = 100 if last activity (deal OR referral) < 14d; linearly → 0 at 120d; 0 beyond.
   (`recency = clamp( 100·(1 − (days − 14)/106) )` for days > 14, else 100.)
 
-Numerics arrive as strings — `Number()` before any math. Treat `""`/`"$"`/`"$0"` as 0.
+Numbers may arrive as strings — `Number()` before any math. Treat `""`, a bare currency symbol and `"€0"` as 0.
+The revenue thresholds are plain numbers in the company's own currency.
+
+## Hidden deal amounts (partner-side only)
+
+A customer can choose not to share deal amounts with partners. Then `booking_revenue` and every deal
+`amount` are absent — absent is not zero, so scoring them as 0 would be wrong:
+
+- **production**: use `billings_revenue` as the revenue.
+- **pipeline**: not scored. Leave it out and rescale: `score = Σ(other four factors) ÷ 0.80`.
+- Say it in the output: "Pipeline isn't scored: {Customer} doesn't share deal amounts."
 
 ## Bands
 

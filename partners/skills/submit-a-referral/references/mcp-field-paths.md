@@ -1,70 +1,94 @@
-# submit-a-referral — MCP field paths & quirks (partner write)
+# EULER MCP — response field paths for `submit-a-referral`
 
-`partner_id` resolves from `list_accounts` (entry with `type:'partner'`, match
-`affiliate_company_name`). Never from `partner_directory_search`.
+> Load this only when extracting fields. SKILL.md says which tool to call; this says what comes back.
+> Verified against staging on 2026-12-17. If a field is missing here, do not invent it.
 
-This skill is a **two-call flow**: fetch the form, then submit. The submit is the only
-write — it runs **exactly once** per logical request (see SKILL.md § Write discipline).
+## Read this first (applies to every tool)
 
-## Step A — `referrals(action:'get_form_for_partner', partner_id)`  — fetch the form
+- **Keys are snake_case** (`partner_name`, `submitted_on`). A few tools still use other spellings;
+  those are written below exactly as they arrive.
+- **Numbers may arrive as strings or as numbers** — coerce before any math or sort.
+- **Dates arrive as ISO timestamps** (`2026-04-01T18:34:22.394Z`); render `YYYY-MM-DD`. An empty string
+  means no date. Ignore a date before 2000: it is a "no value" placeholder, not a real date.
+- **Currency is whatever the company uses.** Use the symbol on the value (`€1234.50`) or the row's
+  `currency`. Never assume `$`. A bare symbol (`"€"`) or `""` means zero.
+- **`deep_link`** on a row opens that record in EULER: use it as the link target. Never print it, or the
+  ids inside it, as visible text.
+- **Pages:** when a response has `has_more: true` there is more data. `total_count` / `total_items` count
+  everything, not just the page.
+- **Too many calls at once** can fail with `429 Too Many Requests`. Make at most 3–4 calls at a time, and
+  retry a failed READ once.
 
-Returns the form the partner must fill, scoped to that partner's program:
-
-```
-form_id                 the form's id — pass it back UNCHANGED to submit_referral
-question_count          number of questions on the form
-presentation_guidance   how to present the form to the user — FOLLOW IT (esp. for long
-                        forms: it may say to chunk, group, or ask only required first)
-questions[]             one entry per question:
-  question_id           the question's id — echo back in each answer
-  (prompt text)         the question label/prompt to show the user
-  answer_field          "answer_text" | "multiselect_options" — WHICH field this
-                        question's answer goes in (almost always "answer_text";
-                        only a true multi-select question uses "multiselect_options")
-  (required?)           collect every REQUIRED answer before submitting
-  (options?)            for a multiselect question, the allowed option values
-```
-
-- **Follow `presentation_guidance`.** It is the form author's instruction for how to ask
-  — honor it rather than dumping all questions at once on a long form.
-- Note each question's `answer_field` — it decides where you place that answer's value.
-
-## Step B — `submit_referral(partner_id, form_id, answers)`  — the write (once)
+## `list_accounts`
 
 ```
-partner_id   from the partner entry (same as Step A)
-form_id      the EXACT form_id Step A returned (unchanged)
-answers      JSON array, one object per answered question:
-             [{ question_id, answer_text, multiselect_options[] }, ...]
+accounts[].type                    "customer" | "partner"
+accounts[].name                    customer row: the customer's name · partner row: the partner's name
+accounts[].partner_id              partner rows only (null on customer rows)
+accounts[].affiliate_company_name  partner rows only: the customer hosting the partnership
+accounts[].dashboard_url           EULER web URL for that role
+consent_summary.hidden_count       accounts the user has but did not approve for this connection
+backend_data_issue?                { reason, message, action_required, support_email }
 ```
 
-- Place each value in the field its question's `answer_field` names:
-  - `answer_field: "answer_text"`  → put the value in `answer_text` (leave
-    `multiselect_options` empty/absent).
-  - `answer_field: "multiselect_options"` → put the chosen option value(s) in
-    `multiselect_options` (an array; leave `answer_text` empty/absent).
-- The MCP runs a **server-side preflight** that validates the answers against the form
-  and reifies the shape — **trust it; do not re-implement** that validation client-side.
+## Portal access block — `gate`
 
-### Returns / status
-- Success → a status (e.g. `Created`) for the new referral. Render the confirmation card.
-- On **any** error → surface the friendly reason + what to fix; do **NOT** render a
-  "submitted" card. Never show a raw `euler_*` code.
+Any partner tool can answer `status: "success"` and still refuse:
 
-## `form_id_mismatch` — re-fetch + retry ONCE (deliberate, not a loop)
+```
+response: { error, gate: "FLOW LOCK" | "CONTACT" | …, cause_of_block }
+```
 
-`form_id` is validated against the partner's **current** form. If the form changed
-between Step A and Step B, the submit returns `form_id_mismatch`. Handle it as a single
-deliberate re-fetch:
+Check for `gate` + `error` before reading data. It is **not** empty data. See
+[`account-gate.md`](account-gate.md) § Portal access block.
 
-1. Call `get_form_for_partner` again → get the **fresh** `form_id` (+ re-check questions).
-2. Re-map the collected answers onto the fresh form; call `submit_referral` **once** more
-   with the new `form_id`.
-3. If it still fails → surface the friendly reason and STOP. **Never** wrap the submit in
-   a retry loop (the 2026-05-07 retry loop created 30 orphan referral rows).
+## Step A — `referrals(action: 'get_form_for_partner', partner_id, submission_type)`
 
-## Quirks
-- All field values are strings — send answers as the strings the user gave.
-- One partner + one customer per invocation; one `submit_referral` call per request.
-- If you must wait on anything, poll a **READ** (e.g. `referrals(action:'for_partner')`)
-  — never re-issue the write to "check".
+Referrals and deal registrations have **separate forms**. Pass `submission_type: 'deal_registration'` for a deal;
+omit it for a referral.
+
+The form arrives in one of two shapes. Read whichever is there:
+
+| Meaning | Shape 1 | Shape 2 (under `response.results`) |
+|---|---|---|
+| form id | `form_id` | `referral_form_id` |
+| customer | `company_name` | `"company Name"` |
+| questions | `questions[]` | `Questions[]` |
+| question id | `question_id` | `"question id"` |
+| question text | `label` | `Question` |
+| type | `input_type` | `"Input type"` |
+| required | `required` true/false | `required` "yes"/"no" |
+| options | `dropdown_options`, `multi_select_options` | `"dropdown options (when available"` (sic), `"multi select options (when available)"` |
+| where the answer goes | `answer_field` | not given → rule below |
+
+**Where the answer goes:** follow `answer_field` when present. Otherwise `answer_text` for every type, dropdowns
+included, and `multiselect_options` only for a true multi-select / multiple choice. A dropdown also lists its
+options under the multi-select key: that does not make it a multi-select.
+
+**No form:** an empty form id or no questions means this partner can't submit this kind. `no_access_reason` says
+why: tell the user in plain words and offer the other kind. Never send a deal through the referral form.
+
+**Asking:** one question per line, marked Required or Optional, options as a sub-list; group a form of 10 or more
+questions into short sections. Follow `presentation_guidance` when it is there. A file-upload question can't be
+answered in chat: say so; if it is required, send the user to the portal.
+
+## Step B — `submit_referral(partner_id, form_id, answers, submission_type)` — the write, once
+
+```
+form_id          exactly what Step A returned
+submission_type  the SAME value Step A used; omit it if Step A omitted it
+answers          [{ question_id, answer_text, multiselect_options: [] }, …]   multiselect_options is always required
+```
+
+Dates `YYYY-MM-DD`, websites as full URLs, Yes/No as text, a dropdown value exactly as listed.
+
+- Success → see SKILL.md § Output.
+- Any error → the friendly reason and what to fix, no card, no raw code. A response can say
+  `status: "success"` and still carry an `error`: that is an error.
+- A failure that leaves the result unknown (timeout, 429) → do NOT resend. Read `referrals(action:
+  'for_partner', direction: 'inbound')` first to see whether it was created.
+
+## `form_id_mismatch` — fetch again, retry ONCE
+
+The form changed between the two steps. Fetch it again, map the answers to the new questions, submit once more.
+Still failing → give the reason and stop. Never loop.

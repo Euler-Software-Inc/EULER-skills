@@ -21,7 +21,7 @@
    `$15k`, Proposal Sent; smallest: "Renewal" `$7k`, Discovery).
 4. `commissions(action:'partner', partner_id, start_date, end_date)` → 1 commission paid:
    `$3,360` (20% on $16,800 deal, paid 2026-04-11).
-5. `referrals(action:'for_partner', partner_id)` → 5 lifetime referrals; most recent submitted
+5. `referrals(action:'for_partner', partner_id, direction:'inbound')` → 5 lifetime referrals; most recent submitted
    `2026-05-14` (~20 days ago). No placeholder names detected.
 6. `partner_artifacts(action:'agreements', partner_id)` → 1 agreement: MNDA, `Status: "Active"`,
    `Signed On: "2025-10-03"`. No unsigned foundational agreement — Foundation cap does NOT fire.

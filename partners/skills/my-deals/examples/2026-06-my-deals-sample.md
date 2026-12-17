@@ -10,7 +10,7 @@
 
 **Partner:** Severtance Analytics
 **Customer:** Lumon Industries / Martus
-**Request:** "Show me my pipeline."
+**Request:** "Show me my pipeline." (asked on 2026-06-24)
 
 ---
 
@@ -37,14 +37,14 @@ Gate passes — `type: 'partner'` found. `partner_id = "p_sev001"`, customer = "
 
 ```json
 [
-  { "Deal name": "Severtance – Core Module",   "stage": "Qualified",    "Amount": "8500",   "last_stage_change_date": "493" },
-  { "Deal name": "Severtance – Reporting Add-on","stage": "Qualified",  "Amount": "4200",   "last_stage_change_date": "9999" },
-  { "Deal name": "Severtance – API Integration","stage": "Demo",        "Amount": "14000",  "last_stage_change_date": "31" },
-  { "Deal name": "Severtance – Enterprise Pkg", "stage": "Demo",        "Amount": "22000",  "last_stage_change_date": "9999" },
-  { "Deal name": "Severtance – Compliance Tier","stage": "Negotiating", "Amount": "11800",  "last_stage_change_date": "18" },
-  { "Deal name": "Severtance – Pilot Renewal",  "stage": "Contracting", "Amount": "9900",   "last_stage_change_date": "7" },
-  { "Deal name": "Severtance – Year 1 Rollout", "stage": "Closed Won",  "Amount": "31000",  "last_stage_change_date": "9999" },
-  { "Deal name": "Severtance – Proof of Value",  "stage": "Closed Won",  "Amount": "7200",   "last_stage_change_date": "9999" }
+  { "deal_name": "Severtance – Core Module", "crm_status": "Qualified", "amount": "8500", "last_stage_change_date": "2025-02-16T12:00:00.000Z" },
+  { "deal_name": "Severtance – Reporting Add-on", "crm_status": "Qualified", "amount": "4200", "last_stage_change_date": "" },
+  { "deal_name": "Severtance – API Integration", "crm_status": "Demo", "amount": "14000", "last_stage_change_date": "2026-05-24T12:00:00.000Z" },
+  { "deal_name": "Severtance – Enterprise Pkg", "crm_status": "Demo", "amount": "22000", "last_stage_change_date": "" },
+  { "deal_name": "Severtance – Compliance Tier", "crm_status": "Negotiating", "amount": "11800", "last_stage_change_date": "2026-06-06T12:00:00.000Z" },
+  { "deal_name": "Severtance – Pilot Renewal", "crm_status": "Contracting", "amount": "9900", "last_stage_change_date": "2026-06-17T12:00:00.000Z" },
+  { "deal_name": "Severtance – Year 1 Rollout", "crm_status": "Closed Won", "amount": "31000", "last_stage_change_date": "" },
+  { "deal_name": "Severtance – Proof of Value", "crm_status": "Closed Won", "amount": "7200", "last_stage_change_date": "" }
 ]
 ```
 
@@ -67,12 +67,12 @@ Gate passes — `type: 'partner'` found. `partner_id = "p_sev001"`, customer = "
 
 | Deal | last_stage_change_date | Render aging? |
 |------|------------------------|---------------|
-| Severtance – Core Module | 493 | Yes — "493 days in stage" |
-| Severtance – Reporting Add-on | 9999 | No — sentinel, omit .cell-note |
-| Severtance – API Integration | 31 | Yes — "31 days in stage" |
-| Severtance – Enterprise Pkg | 9999 | No — sentinel, omit .cell-note |
-| Severtance – Compliance Tier | 18 | Yes — "18 days in stage" |
-| Severtance – Pilot Renewal | 7 | Yes — "7 days in stage" |
+| Severtance – Core Module | 2025-02-16 | Yes — "493 days in stage" |
+| Severtance – Reporting Add-on | (empty) | No — no date, omit .cell-note |
+| Severtance – API Integration | 2026-05-24 | Yes — "31 days in stage" |
+| Severtance – Enterprise Pkg | (empty) | No — no date, omit .cell-note |
+| Severtance – Compliance Tier | 2026-06-06 | Yes — "18 days in stage" |
+| Severtance – Pilot Renewal | 2026-06-17 | Yes — "7 days in stage" |
 
 ---
 
@@ -96,7 +96,7 @@ Gate passes — `type: 'partner'` found. `partner_id = "p_sev001"`, customer = "
 | Negotiating | **Severtance – Compliance Tier** _(18 days in stage)_ | $11,800 |
 | Contracting | **Severtance – Pilot Renewal** _(7 days in stage)_ | $9,900 |
 
-Note: "Reporting Add-on" and "Enterprise Pkg" have `last_stage_change_date = 9999` → no aging shown.
+Note: "Reporting Add-on" and "Enterprise Pkg" have no `last_stage_change_date` → no aging shown.
 Rollup note: "Total open: $70,400 across 6 deals in 4 stages."
 
 ### 02 · By stage distribution
@@ -110,12 +110,13 @@ Rollup note: "Total open: $70,400 across 6 deals in 4 stages."
 
 ## Validation checklist
 
-- [ ] `last_stage_change_date < 9999` → aging rendered
-- [ ] `last_stage_change_date >= 9999` → no `.cell-note` (sentinel omitted)
+- [ ] real `last_stage_change_date` → aging rendered
+- [ ] empty `last_stage_change_date`, or before 2000 → no `.cell-note`
+- [ ] no row has an `amount` (the customer hides deal amounts) → no Amount column, no totals, one note says why
 - [ ] Closed-won appears only in hero quick-facts, not in pipeline table
 - [ ] Closed-lost: $0 total → omitted entirely
 - [ ] No `partner_id` or internal IDs in rendered output
-- [ ] All `Amount` values parsed via `Number()` before display
+- [ ] All `amount` values parsed before display
 - [ ] Stage order: Qualified → Demo → Negotiating → Contracting (funnel order)
 - [ ] Within each stage: largest amount first
 - [ ] No `<img>` tags; text wordmark only

@@ -66,10 +66,10 @@
     </div>
     <div class="table-wrap">
       <table>
-        <thead><tr><th>#</th><th>Partner</th><th class="numeric">Revenue</th><th class="numeric">Deals</th></tr></thead>
+        <thead><tr><th>#</th><th>Partner</th><th class="numeric">Revenue</th><th class="numeric">Charges</th></tr></thead>
         <tbody>
-          <!-- row · clone, max 10 -->
-          <tr><td><span class="rank top">1</span></td><td><strong>{{P1_NAME}}</strong><div class="cell-note">{{P1_NOTE}}</div></td><td class="numeric">{{P1_REV}}</td><td class="numeric">{{P1_DEALS}}</td></tr>
+          <!-- row · clone, max 10 · last column = charges; rename it to Deals only when ranking by deals -->
+          <tr><td><span class="rank top">1</span></td><td><strong>{{P1_NAME}}</strong><div class="cell-note">{{P1_NOTE}}</div></td><td class="numeric">{{P1_REV}}</td><td class="numeric">{{P1_CHARGES}}</td></tr>
         </tbody>
       </table>
     </div>

@@ -1,7 +1,6 @@
 # Example — my-onboarding output (sanitized, illustrative)
 
-> Illustrative — `partner_flow_*` response shapes are provisional (see spec §9 /
-> references/mcp-field-paths.md); refresh against a real run once available.
+> Illustrative data.
 
 **Prompt:** "Where am I in my onboarding?"
 
@@ -13,16 +12,16 @@
 
 1. `list_accounts` → one `type:'partner'` entry, `affiliate_company_name = "Lumon Industries"`;
    `partner_id` resolved from that entry. Gate passes.
-2. `partner_flow_details(partner_id)` (no drill) → 3 assigned flows returned:
+2. `flows(action:'partner_flow_details', partner_id)` (no drill) → 3 assigned flows returned:
    - `flow_id: f-001` "Partner Onboarding" · type: Onboarding
    - `flow_id: f-002` "Solutions Certification" · type: Certification
    - `flow_id: f-003` "2026 Product Updates" · type: Custom To-Do
-3. `partner_flow_progress(partner_id, flow_id: f-001)` → `done_count: 8`, `total_steps: 8`,
+3. `flows(action:'partner_flow_progress', partner_id, flow_id: f-001)` → `done_count: 8`, `total_steps: 8`,
    `overdue_count: 0`, `percent_complete: "100"` — **Done** 🟢
-4. `partner_flow_progress(partner_id, flow_id: f-002)` → `done_count: 6`, `total_steps: 10`,
+4. `flows(action:'partner_flow_progress', partner_id, flow_id: f-002)` → `done_count: 6`, `total_steps: 10`,
    `overdue_count: 1`, `percent_complete: "60"`, overdue step: "Submit demo recording"
    `flow_due_date: "2026-05-20"`, `certification_badge: "Not earned yet."` — **Overdue** 🔴
-5. `partner_flow_progress(partner_id, flow_id: f-003)` → `done_count: 0`, `total_steps: 4`,
+5. `flows(action:'partner_flow_progress', partner_id, flow_id: f-003)` → `done_count: 0`, `total_steps: 4`,
    `overdue_count: 0`, `percent_complete: "0"` — **Not started** ⚪
 
 ---

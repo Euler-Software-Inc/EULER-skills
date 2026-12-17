@@ -86,15 +86,15 @@ example per skill, and no internal dev docs tracked. Fix every error before you 
 Because plugins ship independently, the model is duplicated per plugin:
 
 - **Canonical:** `docs/partner-health-model.md` — edit here.
-- **Copies:** `partner-managers/docs/partner-health-model.md`,
-  `partners/docs/partner-health-model.md`.
+- **Copies:** `references/partner-health-model.md` inside each of those three skills.
 
-After editing the canonical, **copy** it over both plugin copies (use `cp` so the
+After editing the canonical, **copy** it over the three copies (use `cp` so the
 content matches exactly — don't hand-edit each) and run the sync check:
 
 ```bash
-cp docs/partner-health-model.md partner-managers/docs/partner-health-model.md
-cp docs/partner-health-model.md partners/docs/partner-health-model.md
+cp docs/partner-health-model.md partner-managers/skills/generate-qbr/references/
+cp docs/partner-health-model.md partner-managers/skills/portfolio-pulse/references/
+cp docs/partner-health-model.md partners/skills/my-performance/references/
 node scripts/check-core-sync.mjs   # must print OK before you commit
 ```
 

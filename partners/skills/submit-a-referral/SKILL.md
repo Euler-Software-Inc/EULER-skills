@@ -1,6 +1,6 @@
 ---
 name: submit-a-referral
-description: Submit a new referral or deal registration on behalf of a partner through chat — fetches the partner's referral form, collects the answers, and sends it via EULER MCP tools. Use this skill whenever a partner wants to register/submit a referral or deal — phrases like "submit a referral", "register a deal", "send a new referral", "I want to refer a company", "register a company as a deal". Partner-facing write action (only a partner can submit their own referrals — a customer admin cannot).
+description: Submit a new referral or deal registration on behalf of a partner through chat — fetches the partner's referral form, collects the answers, and sends it via EULER MCP tools. Use this skill whenever a partner wants to register/submit a referral or deal — phrases like "submit a referral", "register a deal", "send a new referral", "I want to refer a company", "register a company as a deal". Partner-facing write action (the connected account must be the partner; a customer admin is sent to their dashboard).
 ---
 
 # submit-a-referral — register a referral through chat
@@ -18,8 +18,8 @@ DO NOT invoke for:
 
 - **Viewing referrals already submitted** — that is `my-referrals` (the read worklist:
   status of existing referrals). This skill *creates* a new one.
-- **A customer admin managing partners' referrals** — submitting is a partner-side action;
-  a customer admin cannot submit a partner's referral (the gate blocks them).
+- **A customer admin managing partners' referrals** — this skill is the partner's own
+  self-service flow; the gate sends a customer admin to their dashboard.
 - Anything that is not a brand-new referral/deal submission.
 
 The distinction that selects this skill: **the connected account is the partner, and the
@@ -36,9 +36,9 @@ It needs a connection with a `type === 'partner'` entry.
 - Connected account has a `type === 'partner'` entry → proceed (partner context); take
   `partner_id` + `affiliate_company_name` from that entry.
 - **Customer-only connection** (no `type === 'partner'`) → emit the friendly gate message
-  and **STOP** (do not proceed into a raw `forbidden_scope`): "submit-a-referral is a
-  partner action — only a partner can submit their own referrals. You're connected as a
-  customer admin." Include the `dashboard_url` from the customer entry.
+  and **STOP** (do not proceed into a raw `forbidden_scope`): "submit-a-referral is the
+  partner's own flow, and you're connected as a customer admin. You can work with your
+  partners' referrals from your dashboard." Include the `dashboard_url` from the customer entry.
 - Both roles → proceed as the partner (use the partner entry).
 - Multiple partner accounts → pick by `affiliate_company_name` (the customer to submit
   to); if ambiguous, ask. One partner + customer pairing per invocation.
@@ -57,10 +57,10 @@ and the `answer_field` mapping, consult
 | # | Step | What happens |
 |---|------|--------------|
 | 1 | `list_accounts` | Account gate + `partner_id` + customer `affiliate_company_name`. |
-| 2 | `referrals(action:'get_form_for_partner', partner_id)` | Fetch the form → `form_id`, `questions[]` (each with `question_id`, prompt, `answer_field`), `question_count`, `presentation_guidance`. |
-| 3 | **Present + collect** | Present the questions to the user **following `presentation_guidance`** (especially for long forms — chunk/group as it says); collect every **required** answer. |
+| 2 | `referrals(action:'get_form_for_partner', partner_id, submission_type)` | **Pick the type first:** "register a deal" → `submission_type: 'deal_registration'`; "refer a company" → omit it (referral). If the request fits both, ask. Returns the form id and the questions, in one of two shapes: read [`references/mcp-field-paths.md`](references/mcp-field-paths.md) § Step A. |
+| 3 | **Present + collect** | Present the questions one per line, Required/Optional, options as a sub-list, long forms in short sections (follow `presentation_guidance` when it is there); collect every **required** answer. |
 | 4 | **CONFIRM with the user** | Read back the collected answers (referred company + type + key answers) and get an explicit go-ahead **before** sending. |
-| 5 | `submit_referral(partner_id, form_id, answers)` | **ONE** write. `answers` = JSON array of `{question_id, answer_text, multiselect_options[]}`; place each value in the field its question's `answer_field` names. |
+| 5 | `submit_referral(partner_id, form_id, answers, submission_type)` | **ONE** write. `submission_type` must be the SAME value step 2 used (omitted there → omit here). `answers` = JSON array of `{question_id, answer_text, multiselect_options[]}`; almost everything goes in `answer_text`, dropdowns included; only a true multi-select uses `multiselect_options`. |
 
 Then render the confirmation card (§ Output). On error, no success card — surface the
 friendly reason instead.
@@ -74,19 +74,21 @@ constraints, not suggestions:
    A 2026-05-07 retry loop created **30 orphan referral rows** from a single request.
    There is **no polling** of the write — if you must wait for anything, poll a **READ**
    (`referrals(action:'for_partner')`), never the write.
-2. **Trust the MCP's server-side preflight.** It validates the answers against the form
-   and reifies their shape — do **not** re-implement that validation client-side or
-   pre-reject answers it would accept.
+2. **Check the basics before sending, leave the rest to the server.** Every required question answered,
+   dropdown values exactly as listed, dates `YYYY-MM-DD`, websites as full URLs. The server does the
+   final validation: don't invent stricter rules of your own.
 3. **`form_id_mismatch` → re-fetch + retry ONCE (deliberate, not blind).** A stale
    `form_id` means the form changed between step 2 and step 5. Re-call
    `get_form_for_partner` for the **fresh** `form_id`, re-map the answers, and call
    `submit_referral` **one** more time. If it still fails, surface the reason and STOP —
    never wrap the submit in a loop.
 4. **Never render a "submitted" card on an error.** On `form_id_mismatch` (after the one
-   retry), validation failure, `forbidden_scope`, or any `euler_*` error — surface the
+   retry), validation failure, a portal access block (`gate`), `forbidden_scope`, or any `euler_*` error — surface the
    friendly reason + what to fix. A confirmation card means the referral was actually
    created; never imply success that didn't happen.
-5. **Confirm before you send (step 4).** The submit only fires after the user has seen
+5. **An unclear result is not a failure to retry.** On a timeout or a 429, do not resend: read
+   `referrals(action:'for_partner', direction:'inbound')` first to see whether it was created.
+6. **Confirm before you send (step 4).** The submit only fires after the user has seen
    the collected answers and approved them.
 
 ## Product how-to questions (`euler_help`)
@@ -114,7 +116,7 @@ import; opens in a browser, prints, or shares by file/link.
 3. Model output is the complete HTML (`<!DOCTYPE html>` → `</html>`) — no surrounding
    markdown, no preamble.
 
-The card shows: hero **"Referral sent — {referred company}"** with the returned status
+The card shows: hero **"Referral sent — {referred company}"** (a deal registration says **"Deal registered — {company}"**) with the returned status
 eyebrow; quick-facts **Type · Submitted to (customer) · Status**; a **"What you
 submitted"** table (one row per question → the answer you sent); a `.note` next-step line.
 Keep it compact — one screen, the key answers, not every internal field.
@@ -144,9 +146,9 @@ the two `<link rel="preconnect">` tags. No JavaScript, no images, no data URIs.
 3. **Never claim success on an error.** A confirmation card is rendered **only** after a
    real successful `submit_referral`. On any error, surface the friendly reason — never a
    card, never an invented status.
-4. **Place each answer in the right field.** Use each question's `answer_field`
-   (`answer_text` vs `multiselect_options`) to decide where the value goes — almost always
-   `answer_text`; only a true multi-select uses `multiselect_options`. Send the user's
+4. **Place each answer in the right field.** Follow the question's `answer_field` when it comes;
+   otherwise `answer_text`, and `multiselect_options` only for a true multi-select. A dropdown is
+   `answer_text` even though its options are also listed under the multi-select key. Send the user's
    actual answers, never fabricated ones; don't invent answers to "required" questions the
    user didn't answer — ask.
 5. **One partner + one customer per invocation.** If the user has multiple partner
@@ -163,14 +165,16 @@ Claude:
 1. Reads this skill (submit-a-referral playbook).
 2. list_accounts → one type:'partner' entry, affiliate_company_name = "Martus"
    → gate passes (partner role); partner_id resolved from that entry.
-3. referrals(action:'get_form_for_partner', partner_id) → form_id + 3 questions
+3. "Register a new deal" → referrals(action:'get_form_for_partner', partner_id,
+   submission_type:'deal_registration') → form_id + 3 questions
    (Company name [answer_text, required], Contact email [answer_text, required],
    Estimated deal size [answer_text, required]) + presentation_guidance.
 4. Presents the 3 questions per presentation_guidance; collects:
    Company = "Initech", Contact email = "ops@initech.com", Deal size = "$40,000".
 5. CONFIRMS: "Submitting to Martus — Initech · ops@initech.com · $40,000. Send it?"
    → user says yes.
-6. submit_referral(partner_id, form_id, answers=[{question_id, answer_text}×3]) — ONE call,
+6. submit_referral(partner_id, form_id, answers=[{question_id, answer_text}×3],
+   submission_type:'deal_registration') — ONE call,
    no polling, no retry. Returns status "Created".
 7. Renders the compact confirmation card: hero "Referral sent — Initech", status eyebrow
    "Created"; quick-facts Type "Deal registration" · Submitted to "Martus" · Status

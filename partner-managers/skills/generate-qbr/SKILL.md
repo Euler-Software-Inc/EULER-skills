@@ -33,7 +33,7 @@ Before running, confirm with the user:
      (rare; user is usually customer-side), match `affiliate_company_name`
      (case-insensitive).
   2. Otherwise call `partners(action: 'list', filter_name: '<name>')` — this
-     is the customer-admin path. Match against `"Partner name"` in the
+     is the customer-admin path. Match against `partner_name` in the
      response (case-insensitive substring).
 - If multiple matches, list them with their `status` field and ask the
   user to pick.
@@ -81,9 +81,9 @@ standard QBR. Skip a step only if the user's framing explicitly excludes it
 | 1 | `list_accounts` | Customer-side `name` for the QBR header (the customer hosting the partnership). |
 | 2 | `partners(action: 'list', filter_name: '<name>')` | Resolves `partner_id` from a name. Skip if user provided `partner_id` directly. |
 | 3 | `performance(action: 'partner', partner_id, start_date, end_date)` | **Period-filtered** headline metrics: deal count, booking/billings revenue, win rate, sales cycle, ACV. |
-| 4 | `partner_artifacts(action: 'deals', partner_id, page: 1, limit: 20)` | **All-time** deals pipeline (NOT period-filtered — see disclaimer rule below). |
-| 5 | `commissions(action: 'partner', partner_id, start_date, end_date)` | Period-filtered commissions paid + breakdown. |
-| 6 | `referrals(action: 'for_partner', partner_id, page: 1, limit: 20)` | **All-time** referrals submitted by the partner (NOT period-filtered). |
+| 4 | `partner_artifacts(action: 'deals', partner_id, page: 1, limit: 50)` (more pages until you have `total_items` rows) | **All-time** deals pipeline (NOT period-filtered — see disclaimer rule below). |
+| 5 | `commissions(action: 'partner', partner_id, start_date, end_date)` | Period-filtered commissions: earned, still unpaid, and the charges behind them. |
+| 6 | `referrals(action: 'for_partner', partner_id, direction: 'inbound', page: 1, limit: 100)` | **All-time** referrals submitted by the partner (NOT period-filtered). |
 | 7 | `partner_artifacts(action: 'agreements', partner_id)` | Agreement list with `Status` + `Signed On`. No `expires_on` field available. |
 | 8 | `partner_artifacts(action: 'invoices', partner_id, page: 1, limit: 20)` | All-time invoices. Include only if non-empty. |
 | 9 | `influenced_sourced_deals(partner_id, start_date, end_date)` | Deal-attribution split (Sourced vs Influenced vs Sourced-and-Influenced). Critical for tier conversations — partners want credit for the deals they touched, not just the ones they originated. |
@@ -93,25 +93,19 @@ standard QBR. Skip a step only if the user's framing explicitly excludes it
 
 ### Tool-by-tool response field paths
 
-The MCP backend returns inconsistent field names (Bubble-side quirks).
-The exact paths and serialization bugs per tool are documented in
-[`references/mcp-field-paths.md`](references/mcp-field-paths.md) —
-consult that file when extracting fields from a specific response.
-
-Key gotchas to keep in mind (the file has the full detail):
-- Some keys have spaces, lowercase first letters, or unicode noise
-  (`"Deal name"`, `"agreement Name"`, `ïd`)
-- All numeric fields come back as strings
-- `referrals(for_partner)` has a JSON serialization bug (commas instead
-  of colons in `result_per_page`) — parse loosely
-- `last_stage_change_date` on deals is a duration string, not a
-  timestamp (see Rule 15)
+The exact paths per tool are in
+[`references/mcp-field-paths.md`](references/mcp-field-paths.md) — consult it when
+extracting fields from a response. Keep in mind:
+- Keys are snake_case; dates are ISO timestamps; numbers may be strings
+- **Currency is the company's own** (`€`, `$`, …): render what the data carries, never assume `$`
+- Rows carry a `deep_link` you can use as a link target
 
 ### Error handling during orchestration
 
-- **`partner_not_in_consent`** → abort. Tell the user to disconnect + reconnect
-  and include this partner in their consent selection. Do not generate a partial
-  QBR.
+- **`partner_not_in_consent`** → this happens when the signed-in customer admin also has partner
+  accounts of their own. Do not ask them to reconnect: it does not help. Follow
+  `references/mcp-field-paths.md` § "partner_not_in_consent", render the sections you can, and say which
+  ones need a login that is only a customer admin.
 - **`backend_data_issue`** on `list_accounts` → continue with `partners(list)`
   for partner_id resolution; surface the `support_email` in a banner at the
   top of the output.
@@ -230,7 +224,7 @@ class names defined in the stylesheet — never improvise colors, fonts, or clas
    model, tone-matched per above); `<h1>` "{Partner} — <span class="accent">Q{N} {Year}</span>";
    subtitle = the one-line state + a `.data-pill` (complete/partial/stale).
 3. **Quick facts** (`.quick-facts` → `.fact`): period headline metrics — Closed-won
-   (Q{N}), Deals closed, Win rate, Commissions paid. **Zero-denominator collapse**
+   (Q{N}), Deals closed, Win rate, Commissions earned. **Zero-denominator collapse**
    (Rule 4): when 0 deals closed in the period, OMIT the Win rate fact entirely
    (don't render "0.00%"). Numerals render mono via `.fact-value`.
 4. **Spotlight** (`.spotlight` tone) — the TL;DR + the health "why". `<h2>` one-line state;
@@ -252,7 +246,8 @@ class names defined in the stylesheet — never improvise colors, fonts, or clas
 9. **05 · Referrals (lifetime)**: `.quick-facts` (Total submitted, In Q{N}, Most
    recent) + `.note` (most-recent detail + test-data note if applicable). **Omit if
    none.**
-10. **06 · Commissions** — `.note` prose ("Total paid in Q{N}: $X …"). **CONDITIONAL:
+10. **06 · Commissions** — `.note` prose ("Earned in Q{N}: $X · still unpaid: $Y"). Say "paid"
+    only for the part that is paid. **CONDITIONAL:
     omit the whole section if empty.**
 11. **07 · Invoices** — `.note` prose ("N invoices, $X total …"). **CONDITIONAL: omit
     if empty.**
@@ -291,12 +286,9 @@ state MEANS.
 - Due defaults (offsets from period end): P0 = +2 weeks · P1 = +4 weeks · P2 = +8 weeks. Format as `YYYY-MM-DD`.
 - Cap at 5 items. If more candidates exist, keep the top 5 by priority + impact.
 
-**Stage-age caveat (Rule against fake aging signals):** the deals tool
-returns `last_stage_change_date` as a duration string like `"20599 Days"`
-or `"389 Days"` — these are NOT reliable timestamps. Do NOT write "stalled
-in stage" / "no movement in N days" / "stale for X" — you do not have
-aging data. Limit yourself to what stage name + Amount actually tell you:
-"in Demo Scheduled at $10K" is OK; "stalled in Demo Scheduled" is not.
+**Stage age:** `last_stage_change_date` is the date the deal entered its current stage, so "in Demo
+Scheduled for 48 days" is a fair claim when that date is there. Without a usable date (empty, or before
+2000) say only what stage and amount tell you: "in Demo Scheduled at $10K", never "stalled".
 
 ### Agreement emoji map (`Status` string, case-insensitive)
 
@@ -346,8 +338,8 @@ These rules are **not optional**. Every QBR must follow them.
    it is part of the story.
 
 2. **NEVER emit action items that ask the user to debug the system.**
-   If `performance.booking_revenue` returns `"$"` while closed-won deals
-   exist in `partner_artifacts(deals)`, normalize silently to $0 — do
+   If `performance.booking_revenue` returns a bare symbol (`"€"`) while closed-won deals
+   exist in `partner_artifacts(deals)`, normalize silently to zero — do
    NOT produce an action like "Investigate the data discrepancy." Tool
    bugs are an internal problem; they belong in CONTRIBUTING / engineering
    notes, never in the QBR rendered to a partner manager.
@@ -364,17 +356,12 @@ These rules are **not optional**. Every QBR must follow them.
    deals closed and printing "0.00%" / "0 Days" / "$0" creates false
    precision.
 
-5. **Currency normalization.** Treat `""`, `"$"`, `"$0"`, `"$0.00"` all as
-   zero. Display zero as `$0`. Non-zero with thousand separators
+5. **Currency normalization.** Treat `""`, a bare symbol (`"€"`), `"€0"`, `"€0.00"` all as
+   zero. Display zero with the company's own symbol (`€0`). Non-zero with thousand separators
    (`$1,234,567`). Percentages as returned (`75.0%`).
 
-6. **Dates vs durations vs strings.** The deals tool returns
-   `last_stage_change_date` as a duration string (`"20599 Days"`,
-   `"0 Days"`) — attempting to render it as a date produces nonsense
-   (we observed years like 4763 when the backend tried to parse such
-   inputs). Reserve `YYYY-MM-DD` rendering for strings that successfully
-   parse as a real date (`"Jan 1, 2026 5:46 pm"`, `"May 9, 2024"`).
-   When in doubt, render verbatim.
+6. **Dates.** Dates arrive as ISO timestamps or as text ("Jul 1, 2026 4:00 pm"). Render
+   `YYYY-MM-DD`. Treat an empty string or a date before 2000 as "no date", never as a real one.
 
 7. **Action items must be actionable.** Each row in the action table has
    all 5 columns filled (Prio · Action · Owner · Due · Expected outcome).
@@ -394,16 +381,8 @@ These rules are **not optional**. Every QBR must follow them.
    compute deltas. (Industry-standard QBRs include QoQ by default;
    we're conservative here because tool-call cost doubles.)
 
-10. **Loose JSON parsing required.** The MCP backend returns stringified
-    JSON-like content with known bugs:
-    - `referrals(for_partner).result_per_page`: pairs use commas instead
-      of colons (`{"id","value"}` not `{"id":"value"}`)
-    - `partner_artifacts(agreements).Result[]`: keys have unicode noise
-      (`ïd` with diaeresis)
-    - Numbers come as strings throughout
-
-    Parse with `Number()` / `parseFloat` / regex before computing.
-    If parsing fails, surface as an error — do not guess.
+10. **Parse defensively.** Numbers may arrive as strings: coerce before computing. If a block
+    arrives as unparsed text, read it carefully; if you can't, surface an error — do not guess.
 
 11. **If a tool errors mid-run**, render the rest of the doc normally
     and add a single line at the END (not the top) of the TL;DR:
@@ -439,20 +418,9 @@ These rules are **not optional**. Every QBR must follow them.
     and add a P2 cleanup action item. Do NOT silently filter — the partner
     manager owns that decision.
 
-15. **Aging signals — bounded by data quality.** `last_stage_change_date`
-    on deals comes back as a duration string. The backend has a sentinel
-    placeholder for "unknown" — values **≥ 9999 Days** (typically `"20599 Days"`,
-    which is 56+ years) are the null/garbage value and must NOT be used.
-    Values **< 9999 Days** ARE real elapsed-time signals and can be used:
-    - "Acme has been in Stage 1 for 493 days — push or disqualify"
-    - "Everest closed-won 19 days ago"
-    - "lucas test no movement in 355 days"
-
-    Same threshold applies anywhere we see a duration string from this
-    backend. The threshold exists because the dataset has a sentinel
-    value (~20599 days = epoch artifact); without filtering, any aging
-    claim would silently include garbage. With the threshold, aging is
-    a legitimate signal.
+15. **Aging signals come only from real dates.** Compute them from `last_stage_change_date` (deals)
+    and `submitted_on` (referrals): today minus the date. "Acme has been in Stage 1 for 493 days —
+    push or disqualify" is right when the date says so. No date, or a date before 2000 → no aging claim.
 
 16. **Number formatting context.** The TL;DR is a narrative; rounded
     units read more naturally there (`$87K`, `$1.2M`). Tables and
@@ -477,7 +445,7 @@ Claude:
 5. partner_artifacts(action: 'deals', partner_id) →
    4 all-time deals: Target $500 Won, Best Buy $775 Demo, Honda $3000 Lost, GM $1000 Won
 6. commissions(action: 'partner', ...) → empty
-7. referrals(action: 'for_partner', partner_id) →
+7. referrals(action: 'for_partner', partner_id, direction: 'inbound') →
    2 all-time, both May 2024
 8. partner_artifacts(action: 'agreements', partner_id) →
    2 pending (MNDA, Tech Partner Agreement)

@@ -1,7 +1,6 @@
 # Example — my-referrals output (sanitized, illustrative)
 
-> Illustrative — `referrals(action:'for_partner')` response shapes may shift;
-> refresh against a real run once available.
+> Illustrative data.
 
 **Prompt:** "What referrals have I submitted?"
 
@@ -13,8 +12,8 @@
 
 1. `list_accounts` → one `type:'partner'` entry, `affiliate_company_name = "Martus"`;
    `partner_id` resolved from that entry. Gate passes.
-2. `referrals(action:'for_partner', partner_id)` → 6 referrals returned (single page).
-   Parsed loosely (result_per_page quirk handled). Sorted most-recent first by `Submitted On`.
+2. `referrals(action:'for_partner', partner_id, direction:'inbound', limit: 100)` → 6 submissions
+   (`has_more: false`), already newest first by `submitted_on`.
 
 ---
 
@@ -29,14 +28,14 @@
 
 **Worklist (most-recent first)**
 
-| Company | Type | Status | Submitted |
-|---|---|---|---|
-| Dunder Mifflin | Deal registration | 🟡 Pending | 2026-04-18 |
-| Acme Corp | Referral | 🟢 Approved | 2026-04-01 |
-| Initech | Referral | 🟡 Pending | 2026-03-22 |
-| Umbrella Ltd | Deal registration | 🟢 Approved | 2026-03-15 |
-| Parallax | Referral | 🟡 Pending | 2026-02-28 |
-| test123 (test?) | Referral | 🔴 Rejected | 2026-01-10 |
+| Company | Status | Submitted |
+|---|---|---|
+| Dunder Mifflin | 🟡 Pending | 2026-04-18 |
+| Acme Corp | 🟢 Approved | 2026-04-01 |
+| Initech | 🟡 Pending | 2026-03-22 |
+| Umbrella Ltd | 🟢 Approved | 2026-03-15 |
+| Parallax | 🟡 Pending | 2026-02-28 |
+| test123 (test?) | 🔴 Rejected | 2026-01-10 |
 
 **Status pill mapping applied:**
 - "approved" → `status-pill green` 🟢 Approved

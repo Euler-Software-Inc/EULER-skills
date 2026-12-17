@@ -68,13 +68,13 @@ immediately with `list_accounts` → `partner_artifacts`.
 
 ## Orchestration sequence
 
-For exact response field paths, parsing quirks, and the 9999-day sentinel rule, consult
+For exact response field paths and the hidden-amounts rule, consult
 [`references/mcp-field-paths.md`](references/mcp-field-paths.md).
 
 | # | Tool call | Provides |
 |---|-----------|----------|
 | 1 | `list_accounts` | Account gate + `partner_id` + `affiliate_company_name` (customer name for header). |
-| 2 | `partner_artifacts(action:'deals', partner_id)` | Full deal list: `Deal name`, `stage`, `Amount`, `last_stage_change_date`. |
+| 2 | `partner_artifacts(action:'deals', partner_id, limit: 50)`, more pages until you have `total_items` | Full deal list: name, stage, amount (when shared), date it entered the stage. |
 | 3 _(conditional)_ | `get_search_deals(deal_name, partner_id)` | Single-deal detail — only when the user names a specific deal. |
 
 Compute from the deals list:
@@ -82,10 +82,14 @@ Compute from the deals list:
 - Closed-won count + total value
 - Stage distribution (count per stage)
 
-All `Amount` fields arrive as strings — parse with `Number()` before arithmetic.
+`amount` may arrive as a string — parse it before arithmetic. **When no row has an `amount`, the customer
+doesn't share deal amounts with partners:** drop the Amount column, the value facts and every total, say
+so once in the `.note` under the section 01 table, and report counts and stages. Never show `$0`.
 
 ### Error handling
 
+- **`gate` + `error` in a response** → the partner's access is blocked (e.g. an unfinished onboarding flow).
+  This is not empty data: follow `references/account-gate.md` § Portal access block.
 - Customer-only account → friendly gate message (see §Account type), STOP.
 - `partner_not_in_consent` → tell the user to disconnect + reconnect and include this account
   in their consent selection; do not render a partial report.
@@ -152,9 +156,9 @@ Follow [`assets/template.html`](assets/template.html). Sections in order:
 
 3. **01 · Open pipeline** — `.section-eyebrow` "01 · Open pipeline"; `.table-wrap` table with
    columns **Stage · Deal · Amount**. Group by stage (funnel order, earliest first); within
-   each stage sort descending by Amount. Amount is a `numeric` cell. For each deal, add a
-   `.cell-note` with "N days in stage" **only** when `last_stage_change_date < 9999` — never
-   render the sentinel value as aging. **Empty state**: skip the table, render a `.note`:
+   each stage sort descending by amount. Amount is a `numeric` cell. For each deal, add a
+   `.cell-note` with "N days in stage" (today − `last_stage_change_date`) **only** when that date is
+   there and not before 2000. **Empty state**: skip the table, render a `.note`:
    "No open deals yet — submit a referral with `/euler-for-partners:submit-a-referral`." (localized).
    After the table: a `.note` rollup (e.g. "Total open: $72 k across 6 deals in 4 stages.").
 
@@ -173,14 +177,13 @@ own pipeline, so keep it direct: state the stage, amount, and aging where valid.
 ## Anti-hallucination rules (not optional)
 
 - **No internal IDs** — never render `partner_id`, deal IDs, or any `euler_*` code in output.
-- **The 9999-day sentinel** — `last_stage_change_date ≥ 9999` means no valid date is available;
-  render no aging at all for that deal. Do not substitute a different number, do not say
-  "unknown days", do not omit the deal from counts — just omit the `.cell-note`.
+- **No usable date, no aging** — when `last_stage_change_date` is empty or before 2000, omit the
+  `.cell-note`. Do not substitute a number, do not say "unknown days", keep the deal in the counts.
 - **No fabricated aging** — aging may only come from `last_stage_change_date`; never estimate
   or calculate from deal names, stage labels, or any other field.
-- **Numerics as strings** — `Amount` and similar fields arrive as strings; always `Number()`
-  before arithmetic. Never display the raw string if it looks like `"9999"` for amounts (that
-  is a real amount, not a sentinel — the sentinel rule applies only to `last_stage_change_date`).
+- **Absent amount ≠ zero** — a missing `amount` means it isn't shared. Parse the ones that come.
+- **Currency** — deal rows have none. Use the customer's currency only if you know it from another
+  response; otherwise show the number without a symbol. Never assume `$`.
 - **Test-data flag** — if a deal name looks like a test entry (e.g. "Test Deal", "ZZZZ"), flag
   it with "(test?)" but keep it in all counts and totals.
 - **One partner, one customer** — only the caller's own `partner_id`; only data returned by
@@ -198,8 +201,8 @@ own pipeline, so keep it direct: state the stage, amount, and aging where valid.
 2. Call `partner_artifacts(action:'deals', partner_id='p_abc123')`.
 3. Parse results: 6 open deals (Qualified ×2, Demo ×2, Negotiating ×1, Contracting ×1),
    total $72,400; 2 closed-won ($38,000); avg open deal $12,067.
-4. Apply aging: 3 deals have `last_stage_change_date < 9999` → render `.cell-note`; the
-   remaining 3 have `≥ 9999` → omit `.cell-note` entirely.
+4. Apply aging: 3 deals have a real `last_stage_change_date` → render `.cell-note`; the
+   remaining 3 have none → omit `.cell-note` entirely.
 5. Inline `styles.css`; fill template; output complete HTML.
 
 **User:** "Look up my Lumon Industries deal."
