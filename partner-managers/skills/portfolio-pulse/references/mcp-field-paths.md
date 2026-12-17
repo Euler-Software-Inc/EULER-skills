@@ -1,141 +1,114 @@
 # EULER MCP — response field paths for `portfolio-pulse`
 
-> Load this only when extracting fields from a response. SKILL.md says which
-> tool to call; this says what comes back.
->
-> Status: **partially verified against a live run (2026-06-01, "Hexmodal" tenant).**
-> The shapes below reflect what that run actually returned. The tenant was sparse
-> (1 producing record, mostly unconfigured partners), so some optional fields
-> weren't exercised — those are marked "verify". Read-only skill; a wrong path only
-> mis-displays.
->
-> Backend gotchas (apply throughout): dates are `YYYY-MM-DD`; **all numerics
-> arrive as strings**; some payloads are stringified JSON — parse loosely.
+> Load this only when extracting fields. SKILL.md says which tool to call; this says what comes back.
+> Verified against staging on 2026-12-17. If a field is missing here, do not invent it.
 
-## Key lessons from the 2026-06-01 live run
+## Read this first (applies to every tool)
 
-- `performance(action:'overall', entity_key:'revenue')` ranks by **billed/invoiced
-  revenue**, not only closed-won. A $100 billing ranked while `company` reported
-  **0 closed-won deals**. Label the metric "Revenue (window)", say "closed-won" only
-  when deals > 0.
-- The top-ranked entry came back with a **blank partner name** (unattributed) —
-  render as "Unattributed", flag, keep in counts.
-- `partners(action:'summary')`'s **status breakdown is unreliable** — it accounted
-  for only 35 of 42 partners and disagreed with the roster. **Compute status from
-  `partners(list)`**; use `summary` only for grand total + portal-access counts.
-- `overall` returned the **full producing set** (1 record, not a truncated page) —
-  so "1 of 42 producing" was safe. Still verify per run (check for a total/next-page).
+- **Keys are snake_case** (`partner_name`, `submitted_on`). A few tools still use other spellings;
+  those are written below exactly as they arrive.
+- **Numbers may arrive as strings or as numbers** — coerce before any math or sort.
+- **Dates arrive as ISO timestamps** (`2026-04-01T18:34:22.394Z`); render `YYYY-MM-DD`. An empty string
+  means no date. Ignore a date before 2000: it is a "no value" placeholder, not a real date.
+- **Currency is whatever the company uses.** Use the symbol on the value (`€1234.50`) or the row's
+  `currency`. Never assume `$`. A bare symbol (`"€"`) or `""` means zero.
+- **`deep_link`** on a row opens that record in EULER: use it as the link target. Never print it, or the
+  ids inside it, as visible text.
+- **Pages:** when a response has `has_more: true` there is more data. `total_count` / `total_items` count
+  everything, not just the page.
+- **Too many calls at once** can fail with `429 Too Many Requests`. Make at most 3–4 calls at a time, and
+  retry a failed READ once.
 
 ## `list_accounts`
 
 ```
-accounts[].type                     "customer" | "partner"
-accounts[].name                     customer name (customer rows) — use for header
-accounts[].affiliate_company_name   partner rows only
-accounts[].dashboard_url            role-specific EULER URL (for the gate message)
-consent_summary { hidden_count, ... }
-backend_data_issue? { reason, message, action_required, support_email }
+accounts[].type                    "customer" | "partner"
+accounts[].name                    customer row: the customer's name · partner row: the partner's name
+accounts[].partner_id              partner rows only (null on customer rows)
+accounts[].affiliate_company_name  partner rows only: the customer hosting the partnership
+accounts[].dashboard_url           EULER web URL for that role
+consent_summary.hidden_count       accounts the user has but did not approve for this connection
+backend_data_issue?                { reason, message, action_required, support_email }
 ```
 
-Use the `type === 'customer'` entry's `name` for the header. See
-[`account-gate.md`](account-gate.md) for the gating logic.
+See [`account-gate.md`](account-gate.md) for the gating logic.
 
-## `partners(action: 'summary')`  — company-wide aggregate (use sparingly)
-
-Returns company-wide totals + a **portal-access** split (partners with vs without
-portal access) and a per-status breakdown.
+## `get_partner_overall_stats` — Path A, lifetime
 
 ```
-total partners count
-portal-access counts: with portal access / without          (observed 34 / 8)
-status breakdown: Active / Onboarding / Prospecting / ...    ← UNRELIABLE, see below
+response:
+  partners_total, active_partners_total, pending_partners_total   (pending = applications awaiting approval)
+  deals_total, won_deals_total
+  revenue_total                    number, no currency
+  revenue_top_100[]: { partner, amount, number_of_charges, average_revenue, average_commission }
 ```
 
-⚠️ **Do NOT use the status breakdown.** On 2026-06-01 it accounted for only 35 of 42
-partners and disagreed with the per-entry roster. Compute the status distribution
-from `partners(list)` instead. Use `summary` only for the grand total + portal-access
-counts. Current state, NOT window-filtered.
+- There is **no deal count per partner**: the second column of the leaderboard is **Charges**.
+- `partner` may be "" → "Unattributed" (flag it, keep it in the total).
+- The same name can appear twice: two partner records. Keep both rows and say so in the note; do not add
+  them up.
+- `revenue_total` 0 with an empty list is valid empty data: render zeros, do not fall back.
 
-## `performance(action: 'company')`  — own-company aggregate, window-filtered
-
-```
-start_date (echoed), end_date (echoed),
-booking_revenue   ($-string; 0/"$" when none)
-billings_revenue  ($-string; the $100 came from here on 2026-06-01)
-deals / closed-won deal count   (string; was 0)
-win_rate          (string %)
-```
-
-Window-filtered. Note billings can be > 0 while closed-won deals = 0 (the $100
-billing). Normalize `""`/`"$"`/`"$0"` → `$0`. Exact key casing: verify against a
-populated tenant (the test tenant was near-empty).
-
-## `performance(action: 'overall')`  — ranked partners, window-filtered (TERMINAL)
-
-Ranks partners by `entity_key` (`revenue` default, or `deals`), `status: 'won'`,
-paginated (`page`, `limit`). Returns the ranking **plus** aggregate metrics in one
-call — no per-partner follow-up needed for a pulse.
+## `performance(action: 'company', start_date, end_date)` — window
 
 ```
-(echoed) start_date, end_date, page, limit, entity_key, status
-ranked list: per-partner { partner name (CAN BE BLANK → "Unattributed"),
-                           revenue (string, $-prefixed),
-                           deal count (string) }
-aggregate metrics across the ranked set
-total / next-page indicator  ← VERIFY per run (see note below)
+response.result: company_name, total_deals_count, booking_revenue ("€12000.50"), billings_revenue,
+                 win_rate, sales_cycle, avg_contract_value
 ```
 
-`entity_key:'revenue'` = **billed/invoiced revenue**, NOT only closed-won, and **no
-commissions**. Label "Revenue (window)"; say "closed-won" only when deal count > 0.
-A blank partner name = unattributed (flag it, keep in counts). On 2026-06-01 the
-ranking returned the **full producing set** (1 record), so "1 of 42 producing" was
-safe — but if a run looks truncated at the page size, scope the claim to "top-N
-producing" rather than implying you saw every partner.
+Also the source of the **currency symbol** for both paths: the portfolio totals come without one.
 
-## `partners(action: 'list')`  — roster, current state
+## `performance(action: 'overall')` — window
 
-Returns a (possibly stringified) array; loose-parse. Per entry:
+**⚠️ `limit` counts charges (or deals), not partners.** The tool cuts the list into pages first and groups by
+partner inside each page. With `limit: 10` you get the partners of 10 charges, not the top 10, and a partner's
+total is split across pages. **Always use `limit: 100`, fetch every page until `has_more` is false, add up each
+partner across the pages, then rank.** Stop at 20 pages and, if there is more, say the ranking is partial.
 
-```
-partner_id          (orchestration only — never render)
-"Partner name"
-status              "Active" | "Onboarding" | "Prospecting" | "Inactive" | ""(empty)
-```
-
-**This is the canonical source for the status distribution.** Count entries by
-`status`; an empty `status` is the **"No status set"** cohort (was 32 of 42 on
-2026-06-01 — often the dominant bucket and the #1 needs-attention item). Page with
-`page`/`limit` (e.g. limit 100); if the roster exceeds the cap, note the truncation
-rather than implying you saw everyone. Derive "needs attention" from `status` +
-absence from the `overall` revenue ranking. Watch for obvious test entries
-(e.g. "UUU") — flag, keep in counts.
-
-## `get_partner_overall_stats`  — single-call snapshot (Path A, lifetime)
-
-No params; customer-scoped automatically; **lifetime-to-date, unfiltered**. Returns the
-headline totals + the top 100 partners by revenue in one backend-aggregated call.
+`entity_key: 'revenue'` — window on the charge date (`start_date` / `end_date`):
 
 ```
-total_partners / active_partners / pending_partners   counts (string-numeric → parse)   [verify key casing]
-total_deals / won_deals                               counts (string-numeric → parse)
-total_revenue                                         sum, $-string; normalize ""/"$"/"$0" → $0
-top_partners[]   top 100 by revenue, each:
-  { partner name (may be blank → "Unattributed"), revenue ($-string), deal count (string) }
+response: total_count (charges), page_count, has_more, applied_filters
+response.results[]: { partner, amount, number_of_charges, average_revenue, average_comission }
 ```
 
-**Live on `main` (prod)** — confirmed 2026-06-23. Numerics arrive as strings; a blank partner
-name = "Unattributed" (flag, keep in counts). Lifetime-to-date — label "lifetime", never a window.
-A response with `total_revenue` 0 / `top_partners: []` is **valid empty** (0-production tenant) —
-render zeros, do NOT fall back. Fall back to Path B only if the tool is **absent or errors** — and
-note `performance(action:'overall')` **requires a date range** (wide lifetime range for the
-unwindowed fallback, never omit). Verify `revenue`/`top_partners` come populated for a producing tenant.
-
-## `company_invoices(action: 'summary')`  — company-wide collections
+`entity_key: 'deals'` — window on the close date (`closed_from` / `closed_to`). `start_date` / `end_date` would
+filter on when the deal was CREATED and miss deals opened earlier:
 
 ```
-totals by status: paid / pending / processing   ($-strings → parse + normalize)   [verify key casing]
+response: total_count (deals), page_count, has_more, applied_filters
+response.grouped_results[0].deals_by_partners[]: { Partner, "Partner-ID", Amount, Average, "Number-of-aggregated-deals" }
 ```
 
-**Company-level (program-wide), NOT partner-scoped** — never attribute to a single partner.
-`action: 'list'` (unused here) returns individual invoices with filters. Skip silently if
-empty/forbidden.
+`revenue` is billed revenue, not only closed-won, and carries no commissions. A partner can rank with 0 won
+deals. Report the filters in `applied_filters`, not the ones you sent.
+
+## `partners(action: 'list', page, limit)` — roster, small portfolios only
+
+```
+response.result[]: partner_id, partner_name (may be ""), status (may be ""), crm_id, partner_hidden?
+```
+
+The source for the status distribution: count rows by `status`; "" = "No status set". There is no total in the
+response: page until a page has fewer rows than `limit`. Statuses are the company's own words ("Prospective
+Partner", "Closed", …): show them as they are.
+
+## `partners(action: 'summary')`
+
+```
+response.result[0].partners_summary: total_partners_count, partners_with_portal_access, partners_with_no_portal_access
+response.grouped_by_status[]   ← does not add up to the total; never use it for the distribution
+response.hidden_partners_count
+```
+
+## `company_invoices(action: 'summary', page, limit: 100)` — company-wide collections
+
+```
+response: total_items, page, has_more, total_on_this_page
+response.summary[]: { status, count, total_to_be_paid, total_fee, average_paid_including_fees }
+```
+
+**⚠️ The totals cover only the page.** Fetch every page until `has_more` is false and add up `count` and
+`total_to_be_paid` per `status`. Page 1 alone understates them. Statuses: `Paid`, `Processing`, `Approved`,
+`Pending`, `Error Paying Invoice`. Collected = `Paid`; outstanding = `Processing` + `Approved` + `Pending`;
+name `Error Paying Invoice` separately when it is not zero. Company-level: never attribute it to one partner.

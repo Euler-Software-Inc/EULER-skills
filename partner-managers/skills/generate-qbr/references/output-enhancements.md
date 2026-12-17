@@ -113,7 +113,7 @@ upstream MCP improvements:
   upstream MCP change — once added to `partners(list)`, `list_accounts`,
   and `performance(partner)` responses, surface it in the header.
 - **No period filter for deals / referrals / agreements / invoices.**
-  Listed as all-time. Workaround: parse `"Submitted On"` for referrals
+  Listed as all-time. Workaround: parse `submitted_on` for referrals
   and approximate.
 - **No `closed_on` date in deals.** `last_stage_change_date` is a
   duration, not a timestamp.

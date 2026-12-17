@@ -70,7 +70,7 @@
         <thead><tr><th>Age</th><th>Type</th><th>Item</th><th>Waiting since</th><th>Action</th></tr></thead>
         <tbody>
           <!-- row · clone, max 25 · oldest-first; SLA pill red >14d / amber 7–14d / green <7d -->
-          <tr><td><span class="status-pill red">🔴 {{AGE_DAYS}}d</span></td><td><span class="status-pill violet">{{TYPE}}</span></td><td><strong>{{ITEM_NAME}}</strong></td><td class="numeric">{{SUBMITTED_ON}}</td><td><span class="att-meta"><code>Approve in dashboard</code></span></td></tr>
+          <tr><td><span class="status-pill red">🔴 {{AGE_DAYS}}d</span></td><td><span class="status-pill violet">{{TYPE}}</span></td><td><strong>{{ITEM_NAME}}</strong></td><td class="numeric">{{SUBMITTED_ON}}</td><td><a class="att-meta" href="{{DEEP_LINK}}">Review in EULER</a></td></tr>
         </tbody>
       </table>
     </div>

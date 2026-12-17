@@ -1,63 +1,70 @@
-# MCP field paths — my-referrals
+# EULER MCP — response field paths for `my-referrals`
 
-> Exact field paths and quirks for the two tool calls this skill makes.
-> Numerics arrive as strings — always `Number()` before math or sort.
-> Dates are `YYYY-MM-DD` strings.
+> Load this only when extracting fields. SKILL.md says which tool to call; this says what comes back.
+> Verified against staging on 2026-12-17. If a field is missing here, do not invent it.
 
-## list_accounts — always first (gate + partner_id)
+## Read this first (applies to every tool)
 
-```
-accounts[]
-  .type                    "customer" | "partner"
-  .partner_id              use ONLY this for downstream calls (type:'partner' rows)
-  .affiliate_company_name  customer this partner belongs to (use for topbar header)
-  .dashboard_url           deep-link for gate message fallback
-consent_summary { ... }
-backend_data_issue? { reason, message, action_required, support_email }
-```
+- **Keys are snake_case** (`partner_name`, `submitted_on`). A few tools still use other spellings;
+  those are written below exactly as they arrive.
+- **Numbers may arrive as strings or as numbers** — coerce before any math or sort.
+- **Dates arrive as ISO timestamps** (`2026-04-01T18:34:22.394Z`); render `YYYY-MM-DD`. An empty string
+  means no date. Ignore a date before 2000: it is a "no value" placeholder, not a real date.
+- **Currency is whatever the company uses.** Use the symbol on the value (`€1234.50`) or the row's
+  `currency`. Never assume `$`. A bare symbol (`"€"`) or `""` means zero.
+- **`deep_link`** on a row opens that record in EULER: use it as the link target. Never print it, or the
+  ids inside it, as visible text.
+- **Pages:** when a response has `has_more: true` there is more data. `total_count` / `total_items` count
+  everything, not just the page.
+- **Too many calls at once** can fail with `429 Too Many Requests`. Make at most 3–4 calls at a time, and
+  retry a failed READ once.
 
-`partner_id` comes **only** from `list_accounts` (`type:'partner'` entry). Never
-use an ID from `partner_directory_search` — those `profile_id`s are rejected
-downstream as `partner_not_in_consent`.
-
-## referrals(action:'for_partner', partner_id) — lifetime
-
-Returns the partner's own submitted referrals (paginated).
+## `list_accounts`
 
 ```
-referrals[]
-  [company name field]   display name of the referred company
-  [type field]           "Referral" | "Deal registration"
-  [status field]         "pending" | "approved" | "rejected" (or other raw value)
-  "Submitted On"         YYYY-MM-DD — the submission date (real field; do not fabricate)
-result_per_page          pagination metadata (see quirk below)
+accounts[].type                    "customer" | "partner"
+accounts[].name                    customer row: the customer's name · partner row: the partner's name
+accounts[].partner_id              partner rows only (null on customer rows)
+accounts[].affiliate_company_name  partner rows only: the customer hosting the partnership
+accounts[].dashboard_url           EULER web URL for that role
+consent_summary.hidden_count       accounts the user has but did not approve for this connection
+backend_data_issue?                { reason, message, action_required, support_email }
 ```
 
-**Loose-JSON parse (required).** The `referrals` response has a known serialization
-quirk: the `result_per_page` pagination field uses commas instead of colons in some
-serializations. Parse the entire response defensively — do not assume well-formed JSON.
-On parse failure, surface the count if available; never render fabricated rows.
+## Portal access block — `gate`
 
-**Status pill mapping:**
+Any partner tool can answer `status: "success"` and still refuse:
 
-| Raw status | Pill class | Label |
-|------------|-----------|-------|
-| `pending`  | `amber`   | 🟡 Pending |
-| `approved` | `green`   | 🟢 Approved |
-| `rejected` | `red`     | 🔴 Rejected |
-| other      | `gray`    | render raw value |
+```
+response: { error, gate: "FLOW LOCK" | "CONTACT" | …, cause_of_block }
+```
 
-**Sort:** most-recent first by `Submitted On`. `Number()` is not needed for dates
-(string sort on ISO format is correct), but verify the field is a parseable date before
-sorting — skip un-parseable values rather than crashing.
+Check for `gate` + `error` before reading data. It is **not** empty data. See
+[`account-gate.md`](account-gate.md) § Portal access block.
 
-**Test-data heuristic:** placeholder names (`asdf`, `test`, `foo`, purely numeric, or
-the partner's own company name as the referred company) are likely test entries. Append
-`(test?)` to the company name in the table and mention the count in a footer note.
-Keep them in all counts — the partner owns that cleanup decision.
+## `referrals(action: 'for_partner', partner_id, direction: 'inbound')` — lifetime, newest first
 
-**Empty state:** if `referrals[]` is empty or absent, skip the table and render a
-positive note: "No referrals yet — submit your first with `/euler-for-partners:submit-a-referral`."
+`direction: 'inbound'` is required here: without it the response also carries the referrals the company SENT to
+the partner.
 
-**Pagination:** if `result_per_page` indicates more pages, fetch subsequent pages until
-all referrals are loaded. Cap the rendered table at ~50 rows; add a footnote if more.
+```
+response: total_count, page, limit, has_more, result_per_page[]
+result_per_page[].referred_company_name   may be "" → "Unnamed company"
+result_per_page[].status                  "pending" | "approved" | "rejected" | "creating" | …
+result_per_page[].submitted_on            ISO timestamp
+result_per_page[].approval_type           the DIRECTION ("referral from partner"), not the kind of submission
+```
+
+There is **no field** that tells a referral from a deal registration here. Do not guess it.
+
+**Status pill:** `pending` → amber 🟡 Pending · `approved` → green 🟢 Approved · `rejected` → red 🔴 Rejected ·
+`creating` → amber 🟡 Accepted, being set up · other → gray, raw value.
+
+**Pages:** `limit: 100`; fetch until `has_more` is false. Render at most 50 rows and note the rest. Totals come
+from `total_count`.
+
+**Test data:** names like `asdf`, `test`, `foo`, only digits, or the partner's own company → append `(test?)`,
+mention the count in a note, keep them in the totals.
+
+**Empty:** `total_count` 0 → skip the table and render "No referrals yet — submit your first with
+`/euler-for-partners:submit-a-referral`."

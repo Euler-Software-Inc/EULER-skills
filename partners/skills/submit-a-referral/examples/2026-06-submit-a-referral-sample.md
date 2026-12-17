@@ -1,7 +1,6 @@
 # Example — submit-a-referral flow (sanitized, illustrative)
 
-> Illustrative — `referrals(action:'get_form_for_partner')` / `submit_referral`
-> response shapes may shift; refresh against a real run once available.
+> Illustrative data. The form can arrive in two shapes: see references/mcp-field-paths.md § Step A.
 
 **Prompt:** "I want to register a new deal with Martus."
 
@@ -13,7 +12,7 @@
 
 1. `list_accounts` → one `type:'partner'` entry, `affiliate_company_name = "Martus"`;
    `partner_id` resolved from that entry. Gate passes (partner role).
-2. `referrals(action:'get_form_for_partner', partner_id)` → `form_id` + `question_count: 3`
+2. `referrals(action:'get_form_for_partner', partner_id, submission_type:'deal_registration')` → `form_id` + `question_count: 3`
    + `presentation_guidance` ("short form — ask all three together"). `questions[]`:
 
    | question_id | Prompt | answer_field | required |
@@ -32,16 +31,16 @@
 
    User: "Yes, send it." → only now does the write fire.
 
-5. `submit_referral(partner_id, form_id, answers)` — **ONE** call:
+5. `submit_referral(partner_id, form_id, answers, submission_type:'deal_registration')` — **ONE** call:
    ```json
    [
-     { "question_id": "q_company", "answer_text": "Initech" },
-     { "question_id": "q_email",   "answer_text": "ops@initech.com" },
-     { "question_id": "q_size",    "answer_text": "$40,000" }
+     { "question_id": "q_company", "answer_text": "Initech", "multiselect_options": [] },
+     { "question_id": "q_email",   "answer_text": "ops@initech.com", "multiselect_options": [] },
+     { "question_id": "q_size",    "answer_text": "$40,000", "multiselect_options": [] }
    ]
    ```
    Each value sits in `answer_text` (every question's `answer_field` was `answer_text`;
-   no `multiselect_options`). The MCP's server-side preflight validates the shape — not
+   `multiselect_options` stays empty). The MCP's server-side preflight validates the shape — not
    re-implemented here. Returns status **`Created`**.
 
 > **No polling, no retry loop.** The write is issued exactly once. We do NOT re-call
@@ -78,7 +77,7 @@
 
 If step 5 had returned `form_id_mismatch` (the form changed between fetch and submit):
 
-1. Re-call `referrals(action:'get_form_for_partner', partner_id)` → **fresh** `form_id`
+1. Re-call `referrals(action:'get_form_for_partner', partner_id, submission_type:'deal_registration')` → **fresh** `form_id`
    (re-check the questions still match what we collected).
 2. Re-map the 3 collected answers onto the fresh form; call `submit_referral` **once** more
    with the new `form_id`.

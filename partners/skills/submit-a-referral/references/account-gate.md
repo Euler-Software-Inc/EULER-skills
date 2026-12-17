@@ -8,9 +8,9 @@
 
 EULER accounts carry roles: a connection can be a **customer** (the program owner)
 and/or a **partner** (a partner of some customer). Tools are scoped
-`customer | partner | both`. `submit-a-referral` is a **partner write** — submitting
-a referral is the partner's own action. Called from a customer-only account it would
-hit a raw `forbidden_scope` code. Gate first.
+`customer | partner | both`. `submit-a-referral` is the **partner's own
+self-service write**: it files a referral under the partner account of the person asking.
+A customer-only account has no such entry. Gate first.
 
 ## Step 1 — always call `list_accounts`
 
@@ -32,9 +32,8 @@ backend_data_issue? { reason, message, action_required, support_email }
 
 Do NOT proceed and do NOT surface a raw error:
 
-> "submit-a-referral is a partner action — only a partner can submit their own
-> referrals. You're connected as a customer admin. To review or manage partner
-> referrals, open your dashboard: `<dashboard_url>`."
+> "submit-a-referral is the partner's own flow, and you're connected as a customer
+> admin. To review or manage partner referrals, open your dashboard: `<dashboard_url>`."
 
 Use the `dashboard_url` from the `type === 'customer'` entry in `list_accounts`.
 
@@ -64,6 +63,19 @@ If a flow tool (`referrals` / `submit_referral`) still returns `forbidden_scope`
 mid-run, it carries `required_scope` + `token_roles`. Translate into the same friendly
 gate message above — never show the user the code `forbidden_scope` or any `euler_*`
 string. On any such error, do **not** render a "submitted" confirmation card.
+
+## Portal access block
+
+Even with a partner account, EULER can hold back a partner's data. The response then carries `error` + `gate` +
+`cause_of_block` (with `status: "success"`). Treat it as "blocked", never as "no data":
+
+| `gate` | Tell the user |
+|---|---|
+| `FLOW LOCK` | "{Customer} asks you to finish **{flow name}** before you can see this. Want to see what's left in it?" — the flow name is in `cause_of_block`; offer `/euler-for-partners:my-onboarding`. |
+| `CONTACT` | "Your user isn't set up as a contact of this partner account yet. Ask {Customer} to add you." |
+| any other | "Your access to this is limited by {Customer}. Ask your partner manager there to review it." |
+
+Never go on to `submit_referral` after a block. Never show `gate`, its value or `cause_of_block` as they come.
 
 ## `backend_data_issue`
 

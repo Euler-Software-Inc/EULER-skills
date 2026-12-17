@@ -1,6 +1,6 @@
 ---
 name: my-referrals
-description: List a partner's own submitted referrals and deal registrations with one customer and where each stands (pending / approved / rejected), using EULER MCP tools. Use this skill whenever a partner wants to see the referrals they've sent — phrases like "my referrals", "what referrals did I submit", "status of my referrals", "my deal registrations", "did my referral get approved". Partner-facing (a partner viewing their OWN referrals), NOT a customer admin triaging the queue — that distinction selects this over pending-approvals-triage.
+description: List everything a partner has referred to one customer (referrals and deal registrations together) and where each submission stands (pending / approved / rejected), using EULER MCP tools. Use this skill whenever a partner wants to see the referrals they've sent — phrases like "my referrals", "what referrals did I submit", "status of my referrals", "my deal registrations", "did my referral get approved". Partner-facing (a partner viewing their OWN referrals), NOT a customer admin triaging the queue — that distinction selects this over pending-approvals-triage.
 ---
 
 # my-referrals — your referrals
@@ -61,18 +61,23 @@ One partner + one customer pairing per invocation — do not fan out across acco
 
 Two calls total. For exact response field paths and backend quirks, consult
 [`references/mcp-field-paths.md`](references/mcp-field-paths.md)
-(numerics arrive as strings; `referrals` response has a loose-JSON quirk; dates are `YYYY-MM-DD`).
+(dates are ISO timestamps: render `YYYY-MM-DD`).
 
 | # | Tool call | Provides |
 |---|-----------|----------|
 | 1 | `list_accounts` | Account gate + `partner_id` + customer `affiliate_company_name` (header). |
-| 2 | `referrals(action:'for_partner', partner_id)` | All referrals submitted by this partner (paginated) — company, type, status, `Submitted On` date. |
+| 2 | `referrals(action:'for_partner', partner_id, direction:'inbound')` | All referrals submitted by this partner (paginated; `inbound` = received BY the customer, so this excludes referrals the customer sent to the partner) — company, status, submission date. |
 
-If the response is paginated (`result_per_page`), fetch subsequent pages until all referrals
-are loaded — parse `result_per_page` loosely (see mcp-field-paths.md for the serialization quirk).
+Use `limit: 100` and fetch the next page while `has_more` is true.
+
+**Referrals and deal registrations come in one list and the rows don't say which is which.** Show them
+together as "submissions". If the user asks only for deal registrations, show the full list and say it
+can't be split here; the portal shows the type.
 
 ### Error handling
 
+- **`gate` + `error` in a response** → the partner's access is blocked (e.g. an unfinished onboarding flow).
+  This is not empty data: follow `references/account-gate.md` § Portal access block.
 - Customer-only account → friendly gate message (see §Account type), STOP.
 - `partner_not_in_consent` → tell the user to disconnect + reconnect and include this account
   in their consent selection; do not render a partial report.
@@ -133,7 +138,7 @@ Follow [`assets/template.html`](assets/template.html). Sections in order:
    `.quick-facts` (`.fact`): **Total · Pending · Approved · Most recent** (company name +
    date). Numerals render mono via `.fact-value`; basis in `.fact-sub`.
 3. **01 · Your referrals** — `.section-eyebrow` "01 · Your referrals"; `.table-wrap` table:
-   **Company · Type · Status · Submitted** (columns). Most-recent first. Status as `.status-pill`:
+   **Company · Status · Submitted** (columns). Most-recent first. Status as `.status-pill`:
    `green` 🟢 Approved · `amber` 🟡 Pending · `red` 🔴 Rejected · `gray` other (raw value).
    Submitted date in a `numeric` cell. **Empty state**: skip the table, render a `.note`:
    "No referrals yet — submit your first with `/euler-for-partners:submit-a-referral`." (localized).
@@ -149,11 +154,10 @@ of referrals, so keep it factual and actionable ("Pending review by Martus", "Su
 1. **No internal IDs in output** — never render `partner_id` or any referral ID; orchestration-only.
 2. **`partner_id` source** — only from `list_accounts` (`type:'partner'` entry). Never from
    `partner_directory_search`.
-3. **Status/date only from real fields** — status from the status field, date from `Submitted On`.
+3. **Status/date only from real fields** — status from the status field, date from `submitted_on`.
    Never fabricate a status or date. Render unrecognized statuses as-is with the `gray` pill.
-4. **Loose JSON parsing** — `referrals(for_partner)` has a serialization quirk (commas vs colons
-   in `result_per_page`); parse defensively. On parse failure, show the count if available;
-   never render fabricated rows.
+4. **Never guess the kind of submission** (referral vs deal registration): no field carries it. If a
+   response can't be read, show the count if available; never render fabricated rows.
 5. **Test-data heuristic — flag, don't filter.** Placeholder names (`asdf`, `test`, `foo`, purely
    numeric, or the partner's own company name as a referred company) are likely test entries;
    append `(test?)` to the company name and note the count in a footer footnote. Keep them in all
@@ -173,15 +177,15 @@ Claude:
 1. Reads this skill (my-referrals playbook).
 2. list_accounts → one type:'partner' entry, affiliate_company_name = "Martus"
    → gate passes (partner role); partner_id resolved from that entry.
-3. referrals(action:'for_partner', partner_id) → 6 referrals returned:
-   - "Acme Corp" · Referral · approved · 2026-05-01
-   - "Dunder Mifflin" · Deal registration · pending · 2026-04-18
-   - "Initech" · Referral · pending · 2026-04-02
-   - "Umbrella Ltd" · Deal registration · approved · 2026-03-15
-   - "Parallax" · Referral · pending · 2026-02-28
-   - "test123" · Referral · rejected · 2026-01-10  ← likely test entry (flagged)
+3. referrals(action:'for_partner', partner_id, direction:'inbound') → 6 referrals returned:
+   - "Acme Corp" · approved · 2026-05-01
+   - "Dunder Mifflin" · pending · 2026-04-18
+   - "Initech" · pending · 2026-04-02
+   - "Umbrella Ltd" · approved · 2026-03-15
+   - "Parallax" · pending · 2026-02-28
+   - "test123" · rejected · 2026-01-10  ← likely test entry (flagged)
 4. Renders the my-referrals report: hero "Your referrals", AMBER tone (3 pending);
-   quick-facts Total 6 · Pending 3 · Approved 2 · Most recent "Dunder Mifflin 2026-04-18";
+   quick-facts Total 6 · Pending 3 · Approved 2 · Most recent "Acme Corp 2026-05-01";
    worklist table sorted most-recent first with status pills; CTA note;
    footnote "(1 entry flagged as possible test data)". Rendered in the language the user asked in.
 

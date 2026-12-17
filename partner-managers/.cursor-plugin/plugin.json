@@ -1,7 +1,7 @@
 {
   "name": "euler-for-partner-managers",
   "displayName": "EULER for Partner Managers",
-  "version": "0.19.1",
+  "version": "0.20.0",
   "description": "Skills for partner-relationship managers (customer-admin scope) that orchestrate the EULER MCP: generate a Quarterly Business Review, pre-meeting partner briefings, a whole-portfolio pulse, and approvals triage. Self-contained HTML output styled with the EULER design system.",
   "author": {
     "name": "EULER Software Inc.",

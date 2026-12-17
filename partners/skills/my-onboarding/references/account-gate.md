@@ -60,6 +60,19 @@ If a flow tool still returns `forbidden_scope` mid-run, it carries `required_sco
 `token_roles`. Translate into the same friendly gate message above — never show the
 user the code `forbidden_scope` or any `euler_*` string.
 
+## Portal access block
+
+Even with a partner account, EULER can hold back a partner's data. The response then carries `error` + `gate` +
+`cause_of_block` (with `status: "success"`). Treat it as "blocked", never as "no data":
+
+| `gate` | Tell the user |
+|---|---|
+| `FLOW LOCK` | "{Customer} asks you to finish **{flow name}** before you can see this. Want to see what's left in it?" — the flow name is in `cause_of_block`; offer `/euler-for-partners:my-onboarding`. |
+| `CONTACT` | "Your user isn't set up as a contact of this partner account yet. Ask {Customer} to add you." |
+| any other | "Your access to this is limited by {Customer}. Ask your partner manager there to review it." |
+
+A `FLOW LOCK` does not block this skill — it is where the user comes to clear it: put the flow it names first (SKILL.md § Progress logic). Other gates do: the message is the answer. Never show `gate`, its value or `cause_of_block` as they come.
+
 ## `backend_data_issue`
 
 If `list_accounts` returns it: surface `support_email`, note reconnecting won't help,
