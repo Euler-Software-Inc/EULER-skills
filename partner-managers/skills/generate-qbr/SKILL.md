@@ -167,7 +167,7 @@ invent factors** (no "Compliance", no 4-factor variants):
 |---|---|---|
 | Production | 35 | closed-won revenue + deals (window) |
 | Pipeline | 20 | open pipeline value |
-| Engagement | 20 | referrals submitted + recency |
+| Engagement | 20 | referrals submitted in the period + recency |
 | Foundation | 15 | foundational agreements signed |
 | Recency | 10 | days since last deal/referral |
 
@@ -283,7 +283,8 @@ state MEANS.
   - `Partner Manager` — anything on the customer (your) side
   - `Partner-side` — anything the partner's team needs to do
   - A real person's name ONLY if the user explicitly provided one
-- Due defaults (offsets from period end): P0 = +2 weeks · P1 = +4 weeks · P2 = +8 weeks. Format as `YYYY-MM-DD`.
+- Due defaults (offsets from period end, or from today when the period has already ended — never a due date in
+  the past): P0 = +2 weeks · P1 = +4 weeks · P2 = +8 weeks. Format as `YYYY-MM-DD`.
 - Cap at 5 items. If more candidates exist, keep the top 5 by priority + impact.
 
 **Stage age:** `last_stage_change_date` is the date the deal entered its current stage, so "in Demo

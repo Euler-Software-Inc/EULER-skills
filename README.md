@@ -90,7 +90,8 @@ Claude does not accept a **public** GitHub repository as an organization marketp
 public. Use one of these instead:
 
 - **Upload the plugin (simplest).** Download this repository as a ZIP and extract it. Compress **only** the
-  `partner-managers` folder (or only `partners`) into its own `.zip`. Then go to **Organization
+  `partner-managers` folder (or only `partners`) into its own `.zip`, with your computer's
+  own "Compress" option (a ZIP made by PowerShell's `Compress-Archive` can be refused). Then go to **Organization
   settings → Plugins & skills → Add → Upload a plugin** and upload that file. Repeat for each new version.
 - **Sync a private copy.** Copy this repository into a private or internal GitHub repository, then use
   **Organization settings → Plugins & skills → Add → Sync from GitHub**. You keep the copy up to date.

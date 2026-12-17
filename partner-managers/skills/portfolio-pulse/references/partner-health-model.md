@@ -28,7 +28,8 @@ Absolute, NOT portfolio-relative — a partner's score is stable over time. `cla
   — $50k closed-won AND 3 deals in window → 100.
 - **pipeline** = clamp( 100·min(1, open_value/50000) ) — $50k open pipeline → 100.
 - **engagement** = clamp( 60·min(1, referrals/3) + 40·recency_ref )
-  where `recency_ref` = 1.0 if last referral < 30d, linearly → 0 at 120d, 0 beyond.
+  where `referrals` = those submitted INSIDE the window (count by `submitted_on`; the tool returns all-time),
+  and `recency_ref` = 1.0 if last referral < 30d, linearly → 0 at 120d, 0 beyond.
 - **foundation** = 100 if every foundational agreement is signed; 60 if only non-foundational
   are pending; **0 if any foundational agreement is unsigned**.
   Foundational = MNDA / master / partner / agency agreement (same definition `generate-qbr` uses).
@@ -45,7 +46,8 @@ A customer can choose not to share deal amounts with partners. Then `booking_rev
 
 - **production**: use `billings_revenue` as the revenue.
 - **pipeline**: not scored. Leave it out and rescale: `score = Σ(other four factors) ÷ 0.80`.
-- Say it in the output: "Pipeline isn't scored: {Customer} doesn't share deal amounts."
+- Say it in the output: "Pipeline isn't scored and production uses billed revenue: {Customer} doesn't share
+  deal amounts." Billing usually lags closing, so this score is not comparable with one that has amounts.
 
 ## Bands
 

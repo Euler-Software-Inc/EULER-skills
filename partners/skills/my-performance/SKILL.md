@@ -109,7 +109,7 @@ invent factors** (no "Compliance", no 4-factor variants):
 |---|---|---|
 | Production | 35 | closed-won revenue + deals (window) |
 | Pipeline | 20 | open pipeline value |
-| Engagement | 20 | referrals submitted + recency |
+| Engagement | 20 | referrals submitted in the window + recency |
 | Foundation | 15 | foundational agreements signed |
 | Recency | 10 | days since last deal/referral |
 
